@@ -40,6 +40,26 @@ const TOKEN = arg('token', env.TP_TOKEN || '');
 const ADMIN_TOKEN = arg('admin-token', TOKEN || env.TP_ADMIN_TOKEN || 'admin');
 const KEEP = Math.max(10, parseInt(arg('keep', '180'), 10) || 180);
 const STATE_FILE = arg('state', env.TP_STATE || path.join(__dirname, 'hub-state.json'));
+const FLAGS_DIR = path.join(path.dirname(env.TP_DL_DIR || path.join(__dirname, 'dist')), 'flags');
+
+// Download a country flag PNG from flagcdn into our own hidden flags dir, so
+// the console can show real flag images without relying on emoji fonts or CDN.
+function ensureFlag(code) {
+  if (!/^[A-Za-z]{2}$/.test(code || '')) return;
+  const c = code.toLowerCase();
+  const dest = path.join(FLAGS_DIR, c + '.png');
+  if (fs.existsSync(dest)) return;
+  try { fs.mkdirSync(FLAGS_DIR, { recursive: true }); } catch (_) { return; }
+  const mod = require('https');
+  const req = mod.get('https://flagcdn.com/w40/' + c + '.png', { timeout: 8000 }, res => {
+    if (res.statusCode !== 200) { res.resume(); return; }
+    const chunks = [];
+    res.on('data', d => chunks.push(d));
+    res.on('end', () => { try { fs.writeFileSync(dest, Buffer.concat(chunks)); } catch (_) {} });
+  });
+  req.on('error', () => {});
+  req.on('timeout', () => req.destroy());
+}
 
 /** @type {Map<string, {latest:any, history:any[], pending:any|null}>} */
 const hosts = new Map();
@@ -119,6 +139,7 @@ function lookupGeo(ip) {
         if (j && j.status === 'success') {
           const code = j.countryCode || '';
           geoCache[ip] = { country: normalizeCountry(code, j.country), code, flag: flagOf(code), city: j.city || '' };
+          if (code) ensureFlag(code);
         } else { geoCache[ip] = { country: '', code: '', flag: '', city: '' }; }
       } catch (_) { /* leave uncached so it can retry */ }
     });
@@ -362,7 +383,7 @@ function handleApi(req, res, u) {
     // Download strategy: by default serve everything from THIS hub (/dl/) so
     // agents never need to reach GitHub. Pass ?source=github to use releases.
     const source = (u.searchParams.get('source') || 'hub').toLowerCase();
-    const ver = (update.version || 'v1.2.5');
+    const ver = (update.version || 'v1.2.6');
     const version = (u.searchParams.get('version') || ver).trim();
     const token = TOKEN || '';
     const tokenB64 = token ? Buffer.from(token, 'utf8').toString('base64') : '';
@@ -497,7 +518,7 @@ header h1{font-size:16px;margin:0}.dot{width:8px;height:8px;border-radius:50%;ba
 .nm{font-weight:600;font-size:15px}.badge{font-size:11px;padding:1px 7px;border-radius:10px;background:#1f6feb22;color:var(--acc);border:1px solid var(--acc)}
 .badge.off{background:#f8514922;color:var(--bad);border-color:var(--bad)}
 .badge.ver{background:#3fb95022;color:var(--ok);border-color:var(--ok)}.badge.old{background:#d2992222;color:var(--warn);border-color:var(--warn)}
-.sub{color:var(--mut);font-size:11px;margin-left:auto}
+.sub{color:var(--mut);font-size:11px;margin-left:auto}.flag{width:16px;height:11px;object-fit:cover;vertical-align:-1px;border-radius:1px;margin-right:3px;box-shadow:0 0 0 1px rgba(127,127,127,.25)}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px}.k{color:var(--mut);font-size:12px}.v{font-variant-numeric:tabular-nums}
 .bar{height:6px;border-radius:4px;background:#21262d;overflow:hidden;margin-top:3px}.bar>i{display:block;height:100%;background:var(--ok);border-radius:4px}
 .bar.warn>i{background:var(--warn)}.bar.crit>i{background:var(--bad)}
@@ -533,7 +554,7 @@ code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
   </div>
   <div id="i-info" class="hint" style="margin-top:12px"></div>
   <div class="hint" style="margin-top:10px">
-   <b>前提条件：</b>GitHub Release <code>v1.2.5</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
+   <b>前提条件：</b>GitHub Release <code>v1.2.6</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
   </div>
  </div>
 </div>
@@ -560,7 +581,8 @@ code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
 <div class="toast" id="toast"></div>
 <script>
 const H=(v)=>String(v==null?'':v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function countryLabel(h){const g=h.geo||{};return g.flag?(g.flag+' '+H(g.country||'')):'🌐';}
+function flagImg(h){const g=h.geo||{};const c=(g.code||'').toLowerCase();return /^[a-z]{2}$/.test(c)?'<img src="/dl/flags/'+c+'.png" alt="'+H(g.country||c)+'" class="flag">':'🌐';}
+function countryLabel(h){const g=h.geo||{};return flagImg(h)+' '+H(g.country||'');}
 function hostName(h){return H(h.ip||h.name);}
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2500)}
 function bar(v){const c=v>=85?'crit':v>=65?'warn':'';return '<div class="bar '+c+'"><i style="width:'+Math.max(0,Math.min(100,v||0))+'%"></i></div>'}
@@ -655,7 +677,7 @@ body::before{content:"";position:absolute;inset:0;background-image:linear-gradie
 :root[data-theme="light"] .head h1{text-shadow:none}
 .head .en{position:absolute;top:44px;font-size:10px;letter-spacing:4px;color:var(--mut)}
 .head .clock{position:absolute;right:24px;text-align:right;font-size:20px;font-variant-numeric:tabular-nums;color:var(--cyan)}
-.head .clock small{display:block;font-size:11px;color:var(--mut);letter-spacing:1px}
+.head .clock small{display:block;font-size:11px;color:var(--mut);letter-spacing:1px}.flag{width:16px;height:11px;object-fit:cover;vertical-align:-1px;border-radius:1px;margin-right:3px;box-shadow:0 0 0 1px rgba(127,127,127,.25)}
 .theme-btn{position:absolute;right:190px;top:22px;background:var(--panel);border:1px solid var(--bd);color:var(--fg);border-radius:6px;padding:5px 11px;cursor:pointer;font-size:12px}
 .theme-btn:hover{border-color:var(--cyan)}
 .head .link{position:absolute;left:24px;font-size:12px;color:var(--mut)}.head .link a{color:var(--cyan);text-decoration:none}
@@ -726,9 +748,10 @@ body::before{content:"";position:absolute;inset:0;background-image:linear-gradie
 </div>
 <script>
 const H=v=>String(v==null?'':v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const countryLabel=g=>g&&g.flag?(g.flag+' '+H(g.country||'')):'🌐';
+const flagImg=h=>{const g=h.geo||h||{};const c=(g.code||'').toLowerCase();return /^[a-z]{2}$/.test(c)?'<img src="/dl/flags/'+c+'.png" alt="'+H(g.country||c)+'" class="flag">':'🌐';};
+const countryLabel=g=>flagImg(g)+' '+H((g&&g.country)||'');
 const hostName=h=>H(h.ip||h.name);
-const geoFlag=h=>{const g=h.geo||{};const base=H(h.ip||h.name);return (g.flag?g.flag+' ':'')+base;};
+const geoFlag=h=>{const base=H(h.ip||h.name);return flagImg(h)+' '+base;};
 const human=b=>{if(b==null)return '-';const u=['B','K','M','G','T'];let i=0;while(b>=1024&&i<u.length-1){b/=1024;i++}return b.toFixed(i?1:0)+u[i]};
 const cls=v=>v>=85?'#ff4d5e':v>=65?'#ffb020':'#00e59a';
 function tickClock(){const d=new Date();document.getElementById('clock').textContent=d.toLocaleTimeString('zh-CN',{hour12:false});document.getElementById('date').textContent=d.toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',weekday:'long'})}
@@ -796,10 +819,25 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(SCREEN_HTML);
   }
+  // Self-hosted flag images: /dl/flags/{code}.png
+  const fm = u.pathname.match(/^\/dl\/flags\/([a-z]{2})\.png$/i);
+  if (fm) {
+    const file = path.join(FLAGS_DIR, fm[1].toLowerCase() + '.png');
+    fs.readFile(file, (err, data) => {
+      if (err) {
+        // Try to fetch on demand, respond 202 so the browser retries on next poll.
+        ensureFlag(fm[1]);
+        res.writeHead(404); return res.end('not found');
+      }
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public,max-age=86400' });
+      res.end(data);
+    });
+    return;
+  }
   // Self-hosted download source: serve installers + binaries so agents never
   // need to reach GitHub. Whitelist filenames to prevent path traversal.
   if (u.pathname.startsWith('/dl/')) {
-    // Optional version segment is ignored: /dl/v1.2.5/probe-linux-amd64
+    // Optional version segment is ignored: /dl/v1.2.6/probe-linux-amd64
     // resolves to the current dist file, enabling self-hosted remote updates.
     let name = u.pathname.slice(4).replace(/^\//, '');
     const vm = name.match(/^v?[\d.]+\/(.+)$/);
