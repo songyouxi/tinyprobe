@@ -1,7 +1,7 @@
 // tinyprobe agent — standard library only, statically compiled, self-updating.
 // Cross-platform: Linux (/proc) + Windows (Win32 via syscall.NewLazyDLL).
-// Build Linux:   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=v1.3.0" -o probe-linux-amd64 agent.go
-// Build Windows: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=v1.3.0" -o probe-windows-amd64.exe agent.go
+// Build Linux:   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=v1.3.2" -o probe-linux-amd64 agent.go
+// Build Windows: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=v1.3.2" -o probe-windows-amd64.exe agent.go
 package main
 
 import (
@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-// Version is injected at build time via -ldflags "-X main.Version=v1.3.0".
+// Version is injected at build time via -ldflags "-X main.Version=v1.3.2".
 var Version = "dev"
 
 // ServiceName (Linux systemd unit / Windows scheduled task name) for self-update restart.
