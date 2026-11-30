@@ -94,6 +94,32 @@ function saveState(immediate) {
 }
 
 // ---------- helpers ----------
+// IP geo lookup (ip-api.com, free, no key) with in-memory + on-disk cache.
+const geoCache = {}; // ip -> {country, code, flag, city}
+function flagOf(code) {
+  if (!code || code.length !== 2) return '';
+  return String.fromCodePoint(...code.toUpperCase().split('').map(c => 0x1F1E6 + c.charCodeAt(0) - 65));
+}
+function lookupGeo(ip) {
+  if (!ip || geoCache[ip]) return;
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return; // only public IPv4
+  const url = 'http://ip-api.com/json/' + ip + '?lang=zh-CN&fields=status,country,countryCode,city';
+  const mod = require('http');
+  const req = mod.get(url, { timeout: 6000 }, res => {
+    let b = '';
+    res.on('data', c => { b += c; if (b > 10000) req.destroy(); });
+    res.on('end', () => {
+      try {
+        const j = JSON.parse(b);
+        if (j && j.status === 'success') {
+          geoCache[ip] = { country: j.country || '', code: j.countryCode || '', flag: flagOf(j.countryCode), city: j.city || '' };
+        } else { geoCache[ip] = { country: '', code: '', flag: '', city: '' }; }
+      } catch (_) { /* leave uncached so it can retry */ }
+    });
+  });
+  req.on('error', () => {});
+  req.on('timeout', () => req.destroy());
+}
 function human(b) {
   if (b == null) return '-';
   const u = ['B', 'K', 'M', 'G', 'T'];
@@ -206,6 +232,7 @@ function handleReport(req, res) {
     const xff = req.headers['x-forwarded-for'];
     d.ip = (xff ? xff.split(',')[0].trim() : (req.socket.remoteAddress || ''))
       .replace(/^::ffff:/, '');
+    lookupGeo(d.ip);
     let h = hosts.get(d.name);
     if (!h) { h = { latest: null, history: [], pending: null, uninstall: false }; hosts.set(d.name, h); }
     h.latest = d;
@@ -236,7 +263,7 @@ function snapshot() {
     const l = h.latest;
     list.push({
       name, online: now - l.time < 15000, time: l.time,
-      host: l.host, ip: l.ip || '', version: l.version || '', arch: l.arch, platform: l.platform,
+      host: l.host, ip: l.ip || '', geo: geoCache[l.ip] || null, version: l.version || '', arch: l.arch, platform: l.platform,
       cpu: l.cpu, mem: l.mem, disk: l.disk, net: l.net, cpus: l.cpus,
       load: l.load, uptime: l.uptime,
       history: h.history.map(x => ({ t: x.time, cpu: x.cpu, m: x.mem && x.mem.percent })),
@@ -446,12 +473,14 @@ code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
  </div>
  <div class="panel" style="margin-top:14px">
   <h3 style="margin-top:0">主机版本 / 强制更新</h3>
-  <table><thead><tr><th>主机</th><th>IP</th><th>架构</th><th>当前版本</th><th>操作</th></tr></thead><tbody id="up-body"></tbody></table>
+  <table><thead><tr><th>主机(IP)</th><th>国家</th><th>架构</th><th>当前版本</th><th>操作</th></tr></thead><tbody id="up-body"></tbody></table>
  </div>
 </div>
 <div class="toast" id="toast"></div>
 <script>
 const H=(v)=>String(v==null?'':v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function countryLabel(h){const g=h.geo||{};return g.flag?(g.flag+' '+H(g.country||'')):'🌐';}
+function hostName(h){return H(h.ip||h.name);}
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2500)}
 function bar(v){const c=v>=85?'crit':v>=65?'warn':'';return '<div class="bar '+c+'"><i style="width:'+Math.max(0,Math.min(100,v||0))+'%"></i></div>'}
 function human(b){if(b==null)return '-';const u=['B','K','M','G','T'];let i=0;while(b>=1024&&i<u.length-1){b/=1024;i++}return b.toFixed(i?1:0)+u[i]}
@@ -468,13 +497,13 @@ async function load(){
    const l=h.online?'<span class="badge">在线</span>':'<span class="badge off">离线</span>';
    const vu=(s.update.version&&h.version&&h.version!==s.update.version)?'<span class="badge old">'+H(h.version)+'</span>':'<span class="badge ver">'+H(h.version||'?')+'</span>';
    const m=h.mem||{},d=h.disk||{},n=h.net||{};
-   return '<div class="card '+(h.online?'':'off')+'"><div class="top"><span class="nm">'+H(h.name)+'</span>'+l+vu+'<button class="btn ghost" style="padding:2px 8px;font-size:11px;margin-left:6px" onclick="deleteHost(\\''+encodeURIComponent(h.name)+'\\')">删除</button><span class="sub">'+H(h.ip||h.host||'')+' · '+H(h.arch||'')+' · '+H(h.cpus||'')+' 核</span></div>'
+   return '<div class="card '+(h.online?'':'off')+'"><div class="top"><span class="nm">'+hostName(h)+'</span>'+l+vu+'<button class="btn ghost" style="padding:2px 8px;font-size:11px;margin-left:6px" onclick="deleteHost(\\''+encodeURIComponent(h.name)+'\\')">删除</button><span class="sub">'+countryLabel(h)+' · '+H(h.arch||'')+' · '+H(h.cpus||'')+' 核</span></div>'
     +'<div class="grid"><div><div class="k">CPU</div><div class="v">'+h.cpu+'%</div>'+bar(h.cpu)+'</div>'
     +'<div><div class="k">内存</div><div class="v">'+m.percent+'% · '+human(m.used)+'/'+human(m.total)+'</div>'+bar(m.percent)+'</div>'
     +'<div><div class="k">磁盘 '+H(d.path||'')+'</div><div class="v">'+d.percent+'% · '+human(d.used)+'/'+human(d.total)+'</div>'+bar(d.percent)+'</div>'
     +'<div><div class="k">网络</div><div class="v">↓'+human(n.rx)+'/s ↑'+human(n.tx)+'/s</div><div class="k">运行 '+Math.floor((h.uptime||0)/86400)+'天'+Math.floor((h.uptime||0)%86400/3600)+'时</div></div></div>'+spark(h.history)+'</div>'
   }).join('');
-  document.getElementById('up-body').innerHTML=s.hosts.map(h=>'<tr><td>'+H(h.name)+'</td><td>'+H(h.ip||'')+'</td><td>'+H(h.arch)+'</td><td>'+H(h.version||'?')+'</td><td><button class="btn ghost" onclick="forceUpdate(\\''+encodeURIComponent(h.name)+'\\')">强制更新</button></td></tr>').join('');
+  document.getElementById('up-body').innerHTML=s.hosts.map(h=>'<tr><td>'+hostName(h)+'</td><td>'+countryLabel(h)+'</td><td>'+H(h.arch)+'</td><td>'+H(h.version||'?')+'</td><td><button class="btn ghost" onclick="forceUpdate(\\''+encodeURIComponent(h.name)+'\\')">强制更新</button></td></tr>').join('');
  }catch(e){document.getElementById('meta').textContent='连接失败: '+e.message}
 }
 async function forceUpdate(name){try{const r=await fetch('/api/update/force',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},cfgHeaders()),body:JSON.stringify({name:decodeURIComponent(name)})});const j=await r.json();toast(j.ok?'已排队: '+decodeURIComponent(name):(j.error||'失败'))}catch(e){toast('失败: '+e.message)}}
@@ -602,6 +631,8 @@ body::before{content:"";position:absolute;inset:0;background-image:linear-gradie
 </div>
 <script>
 const H=v=>String(v==null?'':v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const countryLabel=g=>g&&g.flag?(g.flag+' '+H(g.country||'')):'🌐';
+const hostName=h=>H(h.ip||h.name);
 const human=b=>{if(b==null)return '-';const u=['B','K','M','G','T'];let i=0;while(b>=1024&&i<u.length-1){b/=1024;i++}return b.toFixed(i?1:0)+u[i]};
 const cls=v=>v>=85?'#ff4d5e':v>=65?'#ffb020':'#00e59a';
 function tickClock(){const d=new Date();document.getElementById('clock').textContent=d.toLocaleTimeString('zh-CN',{hour12:false});document.getElementById('date').textContent=d.toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',weekday:'long'})}
@@ -637,18 +668,18 @@ function render(s){
  line('cpuChart',cpuTrend,'#00e5ff');line('memChart',memTrend,'#2f8fff');
  // alerts
  const al=[];hs.forEach(h=>{const m=h.mem?.percent||0,d=h.disk?.percent||0;
-  if(!h.online)al.push({c:1,t:h.name+' 节点离线'});
-  if(m>=85)al.push({c:1,t:h.name+' 内存 '+m.toFixed(0)+'%'});
-  else if(m>=70)al.push({c:0,t:h.name+' 内存偏高 '+m.toFixed(0)+'%'});
-  if(d>=85)al.push({c:1,t:h.name+' 磁盘 '+d.toFixed(0)+'%'});
-  else if(d>=70)al.push({c:0,t:h.name+' 磁盘偏高 '+d.toFixed(0)+'%'});
-  if(h.cpu>=85)al.push({c:1,t:h.name+' CPU '+h.cpu+'%'});
+  if(!h.online)al.push({c:1,t:(h.ip||h.name)+' 节点离线'});
+  if(m>=85)al.push({c:1,t:(h.ip||h.name)+' 内存 '+m.toFixed(0)+'%'});
+  else if(m>=70)al.push({c:0,t:(h.ip||h.name)+' 内存偏高 '+m.toFixed(0)+'%'});
+  if(d>=85)al.push({c:1,t:(h.ip||h.name)+' 磁盘 '+d.toFixed(0)+'%'});
+  else if(d>=70)al.push({c:0,t:(h.ip||h.name)+' 磁盘偏高 '+d.toFixed(0)+'%'});
+  if(h.cpu>=85)al.push({c:1,t:(h.ip||h.name)+' CPU '+h.cpu+'%'});
  });
  document.getElementById('alertCount').textContent=al.length+' 条';
  document.getElementById('alerts').innerHTML=al.length?al.slice(0,8).map(a=>'<div class="alert '+(a.c?'crit':'')+'"><span class="tm">'+new Date().toLocaleTimeString('zh-CN',{hour12:false}).slice(0,5)+'</span>'+H(a.t)+'</div>').join(''):'<div class="ok-empty">✓ 一切正常，无告警</div>';
  // rank top cpu
  const top=[...hs].sort((a,b)=>(b.cpu||0)-(a.cpu||0)).slice(0,8);
- document.getElementById('rank').innerHTML=top.map((h,i)=>'<div class="rk"><span class="n">'+(i+1)+'</span><span class="nm">'+H(h.name)+'</span><span class="mini"><i style="width:'+(h.cpu||0)+'%;background:'+cls(h.cpu)+'"></i></span><span class="v">'+(h.cpu||0)+'%</span></div>').join('')||'<span class="ach">无数据</span>';
+ document.getElementById('rank').innerHTML=top.map((h,i)=>'<div class="rk"><span class="n">'+(i+1)+'</span><span class="nm">'+hostName(h)+'</span><span class="mini"><i style="width:'+(h.cpu||0)+'%;background:'+cls(h.cpu)+'"></i></span><span class="v">'+(h.cpu||0)+'%</span></div>').join('')||'<span class="ach">无数据</span>';
 }
 function applyTheme(t){document.documentElement.setAttribute('data-theme',t);const b=document.getElementById('themeBtn');if(b)b.textContent=t==='light'?'☀️ 亮色':'🌙 暗色'}
 function toggleTheme(){const cur=document.documentElement.getAttribute('data-theme')||'dark';const next=cur==='light'?'dark':'light';localStorage.setItem('tp-theme',next);applyTheme(next)}
