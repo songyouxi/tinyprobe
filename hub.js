@@ -100,6 +100,10 @@ function flagOf(code) {
   if (!code || code.length !== 2) return '';
   return String.fromCodePoint(...code.toUpperCase().split('').map(c => 0x1F1E6 + c.charCodeAt(0) - 65));
 }
+function normalizeCountry(code, name) {
+  const special = { HK: '中国香港', MO: '中国澳门', TW: '中国台湾' };
+  return special[code] || name || '';
+}
 function lookupGeo(ip) {
   if (!ip || geoCache[ip]) return;
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return; // only public IPv4
@@ -112,7 +116,8 @@ function lookupGeo(ip) {
       try {
         const j = JSON.parse(b);
         if (j && j.status === 'success') {
-          geoCache[ip] = { country: j.country || '', code: j.countryCode || '', flag: flagOf(j.countryCode), city: j.city || '' };
+          const code = j.countryCode || '';
+          geoCache[ip] = { country: normalizeCountry(code, j.country), code, flag: flagOf(code), city: j.city || '' };
         } else { geoCache[ip] = { country: '', code: '', flag: '', city: '' }; }
       } catch (_) { /* leave uncached so it can retry */ }
     });
@@ -186,35 +191,65 @@ function refreshSums(cb) {
   });
 }
 
+// ---------- GitHub Releases discovery ----------
+const GITHUB_REPO = env.TP_REPO || 'songyouxi/tinyprobe';
+let releasesCache = { at: 0, data: [] };
+function fetchReleases(cb, force) {
+  if (!force && Date.now() - releasesCache.at < 300000 && releasesCache.data.length) {
+    return cb(releasesCache.data, null);
+  }
+  const url = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases?per_page=30';
+  fetchText(url, (text, err) => {
+    if (err) return cb(releasesCache.data, err);
+    try {
+      const arr = JSON.parse(text);
+      const list = (Array.isArray(arr) ? arr : []).map(r => ({
+        tag: r.tag_name,
+        name: r.name || r.tag_name,
+        published: r.published_at,
+        assets: (r.assets || []).map(a => a.name),
+        hasLinux: (r.assets || []).some(a => /^probe-linux-/.test(a.name)),
+        hasWindows: (r.assets || []).some(a => /^probe-windows-/.test(a.name)),
+      })).filter(r => r.hasLinux);
+      releasesCache = { at: Date.now(), data: list };
+      cb(list, null);
+    } catch (e) { cb(releasesCache.data, e.message); }
+  });
+}
+
 // Decide the update command for one host. Returns null or a Command object.
 // `h` is the stored host record so pending state persists across reports.
 function commandFor(h) {
-  if (!update.armed || !update.version) return null;
   const host = h.latest || {};
   const arch = host.arch;
   const cur = host.version || '';
-  if (cur === update.version && cur !== 'dev') return null;
-  // If this arch was already sent the same target and not yet applied, skip.
-  if (h.pending && h.pending.version === update.version &&
-      Date.now() - h.pending.at < 60000) return null;
+  // Per-host one-off target takes priority (set from the console row button).
+  const target = h.targetVersion || (update.armed ? update.version : '');
+  if (!target) return null;
+  if (cur === target && cur !== 'dev') { h.targetVersion = null; return null; }
+  if (h.pending && h.pending.version === target && Date.now() - h.pending.at < 60000) return null;
 
+  const repo = (update.repoBase || ('https://github.com/' + GITHUB_REPO + '/releases/download')).replace(/\/$/, '');
   let url = '';
   let sha = '';
   const ov = update.perArch[arch];
-  if (ov && ov.version === update.version) {
+  if (ov && ov.version === target) {
     url = ov.url || '';
     sha = ov.sha256 || '';
-  } else {
-    if (!update.urlTemplate) return null;
-    url = update.urlTemplate
-      .replace('{arch}', arch)
-      .replace('{ver}', update.version);
-    const sums = update.shaCache[update.version];
-    if (sums) sha = sums['probe-linux-' + arch] || sums['probe-linux_' + arch] || '';
+  } else if (repo.includes('releases/download')) {
+    const ext = host.platform === 'windows' ? '.exe' : '';
+    url = repo.replace(/\/$/, '') + '/' + target + '/probe-' + (host.platform === 'windows' ? 'windows' : 'linux') + '-' + arch + ext;
+    const sums = update.shaCache[target];
+    if (sums) sha = sums['probe-' + (host.platform === 'windows' ? 'windows' : 'linux') + '-' + arch + ext] || '';
+  } else if (update.urlTemplate) {
+    url = update.urlTemplate.replace('{arch}', arch).replace('{ver}', target);
+    const sums = update.shaCache[target];
+    if (sums) sha = sums['probe-linux-' + arch] || '';
   }
   if (!url) return null;
-  h.pending = { version: update.version, at: Date.now() };
-  return { cmd: 'update', version: update.version, url, sha256: sha };
+  h.pending = { version: target, at: Date.now() };
+  if (h.targetVersion === target) h.targetVersion = null; // one-shot
+  return { cmd: 'update', version: target, url, sha256: sha };
 }
 
 // ---------- report handling ----------
@@ -263,7 +298,7 @@ function snapshot() {
     const l = h.latest;
     list.push({
       name, online: now - l.time < 15000, time: l.time,
-      host: l.host, ip: l.ip || '', geo: geoCache[l.ip] || null, version: l.version || '', arch: l.arch, platform: l.platform,
+      host: l.host, ip: l.ip || '', geo: geoCache[l.ip] || null, version: l.version || '', targetVersion: h.targetVersion || '', arch: l.arch, platform: l.platform,
       cpu: l.cpu, mem: l.mem, disk: l.disk, net: l.net, cpus: l.cpus,
       load: l.load, uptime: l.uptime,
       history: h.history.map(x => ({ t: x.time, cpu: x.cpu, m: x.mem && x.mem.percent })),
@@ -316,7 +351,7 @@ function handleApi(req, res, u) {
     // Download strategy: by default serve everything from THIS hub (/dl/) so
     // agents never need to reach GitHub. Pass ?source=github to use releases.
     const source = (u.searchParams.get('source') || 'hub').toLowerCase();
-    const ver = (update.version || 'v1.2.2');
+    const ver = (update.version || 'v1.2.3');
     const version = (u.searchParams.get('version') || ver).trim();
     const token = TOKEN || '';
     const tokenB64 = token ? Buffer.from(token, 'utf8').toString('base64') : '';
@@ -389,16 +424,52 @@ function handleApi(req, res, u) {
       json(res, 200, { ok: true, queued: name });
     });
   }
+  // List published GitHub Releases with their assets (for the version picker).
+  if (u.pathname === '/api/releases' && req.method === 'GET') {
+    return fetchReleases((list, err) => json(res, 200, {
+      releases: list, repo: GITHUB_REPO, cached: !!err, error: err || undefined,
+    }), u.searchParams.get('refresh') === '1');
+  }
+  // Set a per-host one-off target version (independent of global armed/version).
+  if (u.pathname === '/api/update/host' && req.method === 'POST') {
+    if (!isAdmin(req)) return json(res, 403, { error: 'admin token required' });
+    return readBody(req, body => {
+      let d = {};
+      try { d = JSON.parse(body || '{}'); } catch (_) {}
+      const name = (d.name || '').trim();
+      const version = (d.version || '').trim();
+      if (!name || !version) return json(res, 400, { error: 'name and version required' });
+      const h = hosts.get(name);
+      if (!h || !h.latest) return json(res, 404, { error: 'host not found' });
+      h.targetVersion = version;
+      h.pending = null;
+      // best-effort: prefetch SHA256SUMS for this version from GitHub
+      if (!update.shaCache[version]) {
+        const sumsUrl = 'https://github.com/' + GITHUB_REPO + '/releases/download/' + version + '/SHA256SUMS';
+        fetchText(sumsUrl, (text, err) => { if (!err && text) update.shaCache[version] = parseSums(text); });
+      }
+      saveState();
+      json(res, 200, { ok: true, name, version });
+    });
+  }
+  // Clear geo cache and re-query all host IPs (picks up country-name rules).
+  if (u.pathname === '/api/geo/refresh' && req.method === 'POST') {
+    if (!isAdmin(req)) return json(res, 403, { error: 'admin token required' });
+    for (const k of Object.keys(geoCache)) delete geoCache[k];
+    for (const h of hosts.values()) if (h.latest && h.latest.ip) lookupGeo(h.latest.ip);
+    return json(res, 200, { ok: true, queued: hosts.size });
+  }
   return json(res, 404, { error: 'not found' });
 }
 
 // ---------- console UI ----------
 const HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>tinyprobe 控制台</title><style>
-:root{--bg:#0d1117;--card:#161b22;--bd:#30363d;--fg:#e6edf3;--mut:#8b949e;--ok:#3fb950;--bad:#f85149;--acc:#58a6ff;--warn:#d29922}
-:root[data-theme="light"]{--bg:#f0f3f8;--card:#ffffff;--bd:#d6dce5;--fg:#1f2937;--mut:#667085;--ok:#12864b;--bad:#d1323f;--acc:#1668dc;--warn:#b7791f}
+:root{--bg:#0d1117;--card:#161b22;--bd:#30363d;--fg:#e6edf3;--mut:#8b949e;--ok:#3fb950;--bad:#f85149;--acc:#58a6ff;--warn:#d29922;--input-bg:#0d1117;--input-fg:#58a6ff}
+:root[data-theme="light"]{--bg:#f0f3f8;--card:#ffffff;--bd:#d6dce5;--fg:#1f2937;--mut:#667085;--ok:#12864b;--bad:#d1323f;--acc:#1668dc;--warn:#b7791f;--input-bg:#f7f9fc;--input-fg:#1668dc}
 :root[data-theme="light"] .bar,:root[data-theme="light"] code{background:#e2e8f0}
-:root[data-theme="light"] input,:root[data-theme="light"] textarea{background:#f7f9fc;color:var(--fg)}
+.field input[type=text],.field input[type=password],.field textarea{width:100%;background:var(--input-bg);color:var(--input-fg);border:1px solid var(--bd);border-radius:6px;padding:9px 10px;font:13px monospace}
+textarea.cmdbox{background:var(--input-bg);color:var(--input-fg);border:1px solid var(--bd);border-radius:6px;padding:10px;font:12px/1.6 monospace;resize:vertical}
 :root[data-theme="light"] .btn{background:#1668dc;color:#fff}
 :root[data-theme="light"] .btn.ghost{background:#eef2f7;color:var(--fg);border-color:var(--bd)}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",Arial,sans-serif}
@@ -425,7 +496,6 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
 .btn{background:#1f6feb;color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer;font-size:13px}.btn:hover{background:#388bfd}
 .btn.ghost{background:#21262d;border:1px solid var(--bd);color:var(--fg)}.btn:disabled{opacity:.5;cursor:not-allowed}
 .field{margin-bottom:14px}.field label{display:block;color:var(--mut);font-size:12px;margin-bottom:5px}
-.field input[type=text],.field input[type=password]{width:100%;background:#0d1117;border:1px solid var(--bd);border-radius:6px;color:var(--fg);padding:9px 10px;font:13px monospace}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .panel{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:18px;max-width:820px}
 .hint{color:var(--mut);font-size:12px;margin-top:5px}.toast{position:fixed;right:20px;bottom:20px;background:#1f6feb;color:#fff;padding:10px 16px;border-radius:6px;display:none;z-index:9}
@@ -443,7 +513,7 @@ code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
    <div class="field"><label>目标系统</label><div class="row"><label class="tag"><input type="radio" name="i-os" value="linux" checked onchange="genInstall()"> Linux</label><label class="tag"><input type="radio" name="i-os" value="windows" onchange="genInstall()"> Windows</label></div></div>
   <div class="field"><label>生成的安装命令（已按本控制台地址拼好）</label>
    <div style="display:flex;gap:8px;align-items:flex-start">
-    <textarea id="i-cmd" readonly style="flex:1;min-height:96px;background:#0d1117;border:1px solid var(--bd);border-radius:6px;color:var(--cyan);padding:10px;font:12px/1.6 monospace;resize:vertical"></textarea>
+    <textarea id="i-cmd" readonly class="cmdbox" style="flex:1;min-height:96px"></textarea>
    </div>
   </div>
   <div class="row">
@@ -452,28 +522,28 @@ code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
   </div>
   <div id="i-info" class="hint" style="margin-top:12px"></div>
   <div class="hint" style="margin-top:10px">
-   <b>前提条件：</b>GitHub Release <code>v1.2.2</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
+   <b>前提条件：</b>GitHub Release <code>v1.2.3</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
   </div>
  </div>
 </div>
 <div class="view" id="v-update">
  <div class="panel">
-  <h3 style="margin-top:0">更新配置</h3>
-  <div class="hint">目标版本 + 下载地址模板（<code>{arch}</code> / <code>{ver}</code> 会被替换）+ SHA256SUMS 模板。开启后，版本不符的探针在下次上报时自动收到更新指令。</div>
-  <div class="field" style="margin-top:14px"><label>目标版本 version</label><input type="text" id="c-version" placeholder="v1.1.0"></div>
-  <div class="field"><label>下载地址模板 urlTemplate</label><input type="text" id="c-url" placeholder="https://raw.githubusercontent.com/OWNER/REPO/main/dist/probe-linux-{arch}"></div>
-  <div class="field"><label>SHA256SUMS 地址模板 sumsTemplate</label><input type="text" id="c-sums" placeholder="https://raw.githubusercontent.com/OWNER/REPO/main/dist/SHA256SUMS"></div>
+  <h3 style="margin-top:0">全局自动更新</h3>
+  <div class="hint">版本列表来自 GitHub Releases，选择后自动拼接下载地址与 SHA256，无需手填。开启后，所有版本不符的探针会在下次上报时自动更新到所选版本。</div>
+  <div class="field" style="margin-top:14px"><label>目标版本（GitHub 已发布）</label>
+   <div class="row"><select id="c-version" style="flex:1;background:var(--input-bg);color:var(--input-fg);border:1px solid var(--bd);border-radius:6px;padding:9px 10px"><option value="">加载中…</option></select><button class="btn ghost" onclick="loadReleases(true)">&#8635; 刷新版本</button></div>
+  </div>
   <div class="field"><label>管理令牌 admin-token</label><input type="password" id="c-admin" placeholder="留空则用浏览器会话已有的值"></div>
   <div class="row">
-   <label class="tag"><input type="checkbox" id="c-armed"> 启用下发更新 (armed)</label>
-   <button class="btn" id="btn-save">保存配置</button>
-   <button class="btn ghost" id="btn-refresh">刷新 SHA256 清单</button>
+   <label class="tag"><input type="checkbox" id="c-armed"> 启用全局自动更新 (armed)</label>
+   <button class="btn" id="btn-save">保存并启用</button>
   </div>
   <div id="cfg-msg" class="hint" style="margin-top:10px"></div>
  </div>
  <div class="panel" style="margin-top:14px">
-  <h3 style="margin-top:0">主机版本 / 强制更新</h3>
-  <table><thead><tr><th>主机(IP)</th><th>国家</th><th>架构</th><th>当前版本</th><th>操作</th></tr></thead><tbody id="up-body"></tbody></table>
+  <h3 style="margin-top:0">按主机单独更新</h3>
+  <div class="hint">每台主机可独立选择目标版本，互不影响；点「更新」后该主机下次上报即收到指令（无需开启全局 armed）。</div>
+  <table style="margin-top:10px"><thead><tr><th>主机(IP)</th><th>国家</th><th>架构</th><th>当前版本</th><th>目标版本</th><th>操作</th></tr></thead><tbody id="up-body"></tbody></table>
  </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -503,7 +573,7 @@ async function load(){
     +'<div><div class="k">磁盘 '+H(d.path||'')+'</div><div class="v">'+d.percent+'% · '+human(d.used)+'/'+human(d.total)+'</div>'+bar(d.percent)+'</div>'
     +'<div><div class="k">网络</div><div class="v">↓'+human(n.rx)+'/s ↑'+human(n.tx)+'/s</div><div class="k">运行 '+Math.floor((h.uptime||0)/86400)+'天'+Math.floor((h.uptime||0)%86400/3600)+'时</div></div></div>'+spark(h.history)+'</div>'
   }).join('');
-  document.getElementById('up-body').innerHTML=s.hosts.map(h=>'<tr><td>'+hostName(h)+'</td><td>'+countryLabel(h)+'</td><td>'+H(h.arch)+'</td><td>'+H(h.version||'?')+'</td><td><button class="btn ghost" onclick="forceUpdate(\\''+encodeURIComponent(h.name)+'\\')">强制更新</button></td></tr>').join('');
+  document.getElementById('up-body').innerHTML=s.hosts.map(h=>'<tr><td>'+hostName(h)+'</td><td>'+countryLabel(h)+'</td><td>'+H(h.arch)+'</td><td>'+H(h.version||'?')+(h.targetVersion?' <span class="badge old">→'+H(h.targetVersion)+'</span>':'')+'</td><td><select id="tv-'+H(h.name)+'" style="background:var(--input-bg);color:var(--input-fg);border:1px solid var(--bd);border-radius:5px;padding:5px;font:12px monospace;max-width:130px">'+releaseOptions(h.version)+'</select></td><td><button class="btn ghost" onclick="updateHost(\\''+encodeURIComponent(h.name)+'\\')">更新</button></td></tr>').join('');
  }catch(e){document.getElementById('meta').textContent='连接失败: '+e.message}
 }
 async function forceUpdate(name){try{const r=await fetch('/api/update/force',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},cfgHeaders()),body:JSON.stringify({name:decodeURIComponent(name)})});const j=await r.json();toast(j.ok?'已排队: '+decodeURIComponent(name):(j.error||'失败'))}catch(e){toast('失败: '+e.message)}}
@@ -512,7 +582,7 @@ async function deleteHost(name){
  if(!confirm('确定删除主机 '+nm+' ？\\n将下发卸载指令，agent 会自动删除自己的隐藏文件与服务。'))return;
  try{const r=await fetch('/api/host?name='+encodeURIComponent(nm),{method:'DELETE',headers:cfgHeaders()});const j=await r.json();toast(j.ok?'已删除: '+nm:(j.error||'失败'));load()}catch(e){toast('失败: '+e.message)}
 }
-document.querySelectorAll('div.tab').forEach(t=>t.onclick=()=>{document.querySelectorAll('div.tab').forEach(x=>x.classList.toggle('active',x===t));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='v-'+t.dataset.v));if(t.dataset.v==='update')loadCfg();if(t.dataset.v==='install')genInstall()});
+document.querySelectorAll('div.tab').forEach(t=>t.onclick=()=>{document.querySelectorAll('div.tab').forEach(x=>x.classList.toggle('active',x===t));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='v-'+t.dataset.v));if(t.dataset.v==='update'){loadReleases();loadCfg()}if(t.dataset.v==='install')genInstall()});
 async function genInstall(){
  const name=document.getElementById('i-name').value.trim()||'my-server';
   const osEl=document.querySelector('input[name="i-os"]:checked');
@@ -532,13 +602,27 @@ document.getElementById('btn-copy').onclick=async()=>{
   const ta=document.getElementById('i-cmd');ta.select();document.execCommand('copy');toast('命令已复制');
  }
 };
-async function loadCfg(){try{const r=await fetch('/api/update/config',{headers:cfgHeaders()});if(!r.ok){document.getElementById('cfg-msg').textContent='需要管理令牌';return}const c=await r.json();document.getElementById('c-version').value=c.version||'';document.getElementById('c-url').value=c.urlTemplate||'';document.getElementById('c-sums').value=c.sumsTemplate||'';document.getElementById('c-armed').checked=!!c.armed}catch(e){document.getElementById('cfg-msg').textContent=e.message}}
+let releaseTags=[];
+function releaseOptions(cur){const opts=releaseTags.map(v=>'<option value="'+H(v)+'"'+(v===cur?' selected':'')+'>'+H(v)+'</option>');return opts.join('')||'<option value="'+H(cur||'')+'">'+H(cur||'-')+'</option>'}
+async function loadReleases(force){
+ try{const r=await fetch('/api/releases'+(force?'?refresh=1':''));const j=await r.json();releaseTags=(j.releases||[]).map(x=>x.tag).filter(Boolean);
+  const sel=document.getElementById('c-version');const cfg=await(await fetch('/api/update/config',{headers:cfgHeaders()})).json().catch(()=>({}));
+  sel.innerHTML='<option value="">-- 不自动更新 --</option>'+releaseTags.map(v=>'<option value="'+H(v)+'"'+(v===(cfg.version||'')?' selected':'')+'>'+H(v)+'</option>').join('');
+  if(force)toast('版本列表已刷新 ('+releaseTags.length+')');
+ }catch(e){const sel=document.getElementById('c-version');if(sel)sel.innerHTML='<option value="">加载失败，点刷新重试</option>'}
+}
+async function loadCfg(){try{const r=await fetch('/api/update/config',{headers:cfgHeaders()});if(!r.ok){document.getElementById('cfg-msg').textContent='需要管理令牌';return}const c=await r.json();const sel=document.getElementById('c-version');if(sel)sel.value=c.version||'';document.getElementById('c-armed').checked=!!c.armed;document.getElementById('i-info')&&0}catch(e){document.getElementById('cfg-msg').textContent=e.message}}
 document.getElementById('btn-save').onclick=async()=>{
  const t=document.getElementById('c-admin').value.trim();if(t){adminToken=t;sessionStorage.setItem('tp-admin',t)}
- const cfg={version:document.getElementById('c-version').value.trim(),urlTemplate:document.getElementById('c-url').value.trim(),sumsTemplate:document.getElementById('c-sums').value.trim(),armed:document.getElementById('c-armed').checked};
- try{const r=await fetch('/api/update/config',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},cfgHeaders()),body:JSON.stringify(cfg)});const j=await r.json();toast(j.ok?'已保存':'失败');document.getElementById('cfg-msg').textContent=j.ok?('目标 '+cfg.version+', armed='+cfg.armed):(j.error||'')}catch(e){toast('失败: '+e.message)}
+ const v=document.getElementById('c-version').value.trim();
+ const cfg={version:v,armed:document.getElementById('c-armed').checked,urlTemplate:'https://github.com/'+'songyouxi/tinyprobe/releases/download/{ver}/probe-linux-{arch}',sumsTemplate:'https://github.com/songyouxi/tinyprobe/releases/download/{ver}/SHA256SUMS'};
+ try{const r=await fetch('/api/update/config',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},cfgHeaders()),body:JSON.stringify(cfg)});const j=await r.json();toast(j.ok?'已保存':'失败');document.getElementById('cfg-msg').textContent=j.ok?('目标 '+v+', armed='+cfg.armed):(j.error||'')}catch(e){toast('失败: '+e.message)}
 };
-document.getElementById('btn-refresh').onclick=async()=>{try{const r=await fetch('/api/update/refresh-sums',{method:'POST',headers:cfgHeaders()});const j=await r.json();toast(j.ok?('SHA256 已刷新 ('+Object.keys(j.sums||{}).length+' 项)'):(j.error||'失败'))}catch(e){toast('失败: '+e.message)}};
+async function updateHost(name){
+ const nm=decodeURIComponent(name);const sel=document.getElementById('tv-'+nm);const v=sel&&sel.value;
+ if(!v){toast('请先选择目标版本');return}
+ try{const r=await fetch('/api/update/host',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},cfgHeaders()),body:JSON.stringify({name:nm,version:v})});const j=await r.json();toast(j.ok?(nm+' → '+v):(j.error||'失败'));load()}catch(e){toast('失败: '+e.message)}
+}
 (function(){const h=(location.hash||'').replace('#','');if(h==='install'||h==='update'){const t=Array.from(document.querySelectorAll('div.tab')).find(x=>x.dataset.v===h);if(t)t.click()}})();
 function applyTheme(t){document.documentElement.setAttribute('data-theme',t);const b=document.getElementById('themeBtn');if(b)b.textContent=t==='light'?'☀️ 亮色':'🌙 暗色'}
 function toggleTheme(){const cur=document.documentElement.getAttribute('data-theme')||'dark';const next=cur==='light'?'dark':'light';localStorage.setItem('tp-theme',next);applyTheme(next)}
