@@ -385,7 +385,7 @@ function handleApi(req, res, u) {
     // Download strategy: by default serve everything from THIS hub (/dl/) so
     // agents never need to reach GitHub. Pass ?source=github to use releases.
     const source = (u.searchParams.get('source') || 'hub').toLowerCase();
-    const ver = (update.version || 'v1.3.2');
+    const ver = (update.version || 'v2.0.0');
     const version = (u.searchParams.get('version') || ver).trim();
     const token = TOKEN || '';
     const tokenB64 = token ? Buffer.from(token, 'utf8').toString('base64') : '';
@@ -501,45 +501,64 @@ function handleApi(req, res, u) {
 // ---------- console UI ----------
 const HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>tinyprobe 控制台</title><style>
-:root{--bg:#0d1117;--card:#161b22;--bd:#30363d;--fg:#e6edf3;--mut:#8b949e;--ok:#3fb950;--bad:#f85149;--acc:#58a6ff;--warn:#d29922;--input-bg:#0d1117;--input-fg:#58a6ff}
-:root[data-theme="light"]{--bg:#f0f3f8;--card:#ffffff;--bd:#d6dce5;--fg:#1f2937;--mut:#667085;--ok:#12864b;--bad:#d1323f;--acc:#1668dc;--warn:#b7791f;--input-bg:#f7f9fc;--input-fg:#1668dc}
-:root[data-theme="light"] .bar,:root[data-theme="light"] code{background:#e2e8f0}
-.field input[type=text],.field input[type=password],.field textarea{width:100%;background:var(--input-bg);color:var(--input-fg);border:1px solid var(--bd);border-radius:6px;padding:9px 10px;font:13px monospace}
-textarea.cmdbox{background:var(--input-bg);color:var(--input-fg);border:1px solid var(--bd);border-radius:6px;padding:10px;font:12px/1.6 monospace;resize:vertical}
-:root[data-theme="light"] .btn{background:#1668dc;color:#fff}
-:root[data-theme="light"] .btn.ghost{background:#eef2f7;color:var(--fg);border-color:var(--bd)}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",Arial,sans-serif}
-header{padding:12px 20px;border-bottom:1px solid var(--bd);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-header h1{font-size:16px;margin:0}.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
-.meta{margin-left:auto;color:var(--mut);font-size:12px}
-.tabs{display:flex;gap:4px;padding:0 20px;border-bottom:1px solid var(--bd)}
-.tab{padding:9px 14px;cursor:pointer;color:var(--mut);border-bottom:2px solid transparent;font-size:13px}
-.tab.active{color:var(--fg);border-color:var(--acc)}
-.view{display:none;padding:16px}.view.active{display:block}
-.wrap{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:14px}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:14px}.card.off{opacity:.6}
-.top{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap}
-.nm{font-weight:600;font-size:15px}.badge{font-size:11px;padding:1px 7px;border-radius:10px;background:#1f6feb22;color:var(--acc);border:1px solid var(--acc)}
-.badge.off{background:#f8514922;color:var(--bad);border-color:var(--bad)}
-.badge.ver{background:#3fb95022;color:var(--ok);border-color:var(--ok)}.badge.old{background:#d2992222;color:var(--warn);border-color:var(--warn)}
-.sub{color:var(--mut);font-size:11px;margin-left:auto}.flag{width:16px;height:11px;object-fit:cover;vertical-align:-1px;border-radius:1px;margin-right:3px;box-shadow:0 0 0 1px rgba(127,127,127,.25)}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px}.k{color:var(--mut);font-size:12px}.v{font-variant-numeric:tabular-nums}
-.bar{height:6px;border-radius:4px;background:#21262d;overflow:hidden;margin-top:3px}.bar>i{display:block;height:100%;background:var(--ok);border-radius:4px}
+/* tinyprobe console — Apple-inspired light dashboard (麦田风格) */
+:root{color-scheme:light;--bg:#f5f5f7;--card:#fff;--bd:rgba(0,0,0,.07);--line2:rgba(0,0,0,.12);--fg:#1d1d1f;--mut:#6e6e73;--t3:#a1a1a6;--ok:#1f9d4c;--bad:#d70015;--acc:#0071e3;--warn:#c76a00;--good-bg:#e7f6ec;--info-bg:#e6f0fc;--warn-bg:#fff1dc;--crit-bg:#fde8ea;--input-bg:#f5f5f7;--input-fg:#1d1d1f;--r:20px;--shadow:0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.06);--shadow-h:0 2px 6px rgba(0,0,0,.06),0 16px 36px rgba(0,0,0,.10)}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0d1117;--card:#161b22;--bd:#30363d;--line2:#30363d;--fg:#e6edf3;--mut:#8b949e;--t3:#6e7681;--ok:#3fb950;--bad:#f85149;--acc:#58a6ff;--warn:#d29922;--good-bg:#12261a;--info-bg:#10243d;--warn-bg:#2b2110;--crit-bg:#2d1416;--input-bg:#0d1117;--input-fg:#e6edf3;--shadow:0 2px 12px rgba(0,0,0,.3);--shadow-h:0 8px 28px rgba(0,0,0,.45)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(70% 50% at 12% -8%,rgba(0,113,227,.10),transparent 70%),radial-gradient(60% 45% at 95% 0%,rgba(255,36,66,.06),transparent 70%),var(--bg);color:var(--fg);font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+header{padding:18px 26px 10px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.logo{font-size:21px;font-weight:700;letter-spacing:.02em}.logo i{font-style:normal;color:var(--acc)}
+.clock{font-size:26px;font-weight:300;letter-spacing:-.01em;margin-left:auto}.clock small{display:block;font-size:11px;font-weight:400;color:var(--t3);text-align:right}
+.iconbtn{background:var(--card);border:1px solid var(--line2);border-radius:999px;color:var(--fg);padding:6px 14px;cursor:pointer;font-size:12px;font-weight:500;box-shadow:var(--shadow)}
+.tabs{display:flex;gap:3px;margin:2px 26px 4px;padding:4px;border-radius:999px;background:rgba(0,0,0,.05);width:max-content;max-width:calc(100% - 52px);flex-wrap:wrap}
+:root[data-theme="dark"] .tabs{background:rgba(255,255,255,.06)}
+.tab{padding:7px 16px;cursor:pointer;color:var(--mut);border-radius:999px;font-size:13px;font-weight:500;white-space:nowrap;transition:.2s;text-decoration:none}
+.tab:hover{color:var(--fg)}.tab.active{background:var(--card);color:var(--fg);font-weight:600;box-shadow:var(--shadow)}
+.view{display:none;padding:10px 26px 30px}.view.active{display:block}
+.wrap{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
+.card{position:relative;background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:18px 18px 14px;transition:transform .2s,box-shadow .2s;overflow:hidden}
+.card:hover{transform:translateY(-2px);box-shadow:var(--shadow-h)}.card.off{opacity:.55}
+.card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--ok)}
+.card.off::before{background:var(--t3)}
+.top{display:flex;align-items:center;gap:9px;margin-bottom:14px;flex-wrap:wrap}
+.nm{font-weight:650;font-size:16px;letter-spacing:-.01em}
+.light{display:inline-flex;align-items:center;gap:6px;padding:3px 11px;border-radius:999px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line2);font-size:11px;color:var(--mut)}
+.light::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--t3)}
+.light.ok::before{background:#30d158}.light.bad::before{background:#ff3b30}.light.bad{color:var(--bad)}
+.badge{font-size:11px;padding:2px 9px;border-radius:999px;background:var(--info-bg);color:var(--acc)}
+.badge.ver{background:var(--good-bg);color:var(--ok)}.badge.old{background:var(--warn-bg);color:var(--warn)}
+.sub{color:var(--mut);font-size:11px;width:100%}
+.flag{width:17px;height:12px;object-fit:cover;vertical-align:-2px;border-radius:2px;margin-right:4px;box-shadow:0 0 0 1px rgba(0,0,0,.1)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}
+.metric{background:var(--bg);border-radius:13px;padding:9px 11px}
+.k{color:var(--mut);font-size:11px}.v{font-weight:600;font-size:14px;font-variant-numeric:tabular-nums;margin-top:2px}
+.bar{height:5px;border-radius:3px;background:rgba(0,0,0,.08);overflow:hidden;margin-top:6px}.bar>i{display:block;height:100%;background:var(--ok);border-radius:3px;transition:width .5s}
 .bar.warn>i{background:var(--warn)}.bar.crit>i{background:var(--bad)}
-svg{width:100%;height:46px;display:block;margin-top:10px}polyline{fill:none;stroke-width:0.8}.cpu{stroke:var(--acc)}.mem{stroke:var(--warn)}
-.empty{color:var(--mut);padding:40px;text-align:center;grid-column:1/-1}
-table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--bd)}th{color:var(--mut);font-weight:500}
-.btn{background:#1f6feb;color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer;font-size:13px}.btn:hover{background:#388bfd}
-.btn.ghost{background:#21262d;border:1px solid var(--bd);color:var(--fg)}.btn:disabled{opacity:.5;cursor:not-allowed}
-.field{margin-bottom:14px}.field label{display:block;color:var(--mut);font-size:12px;margin-bottom:5px}
-.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.panel{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:18px;max-width:820px}
-.hint{color:var(--mut);font-size:12px;margin-top:5px}.toast{position:fixed;right:20px;bottom:20px;background:#1f6feb;color:#fff;padding:10px 16px;border-radius:6px;display:none;z-index:9}
-code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
+svg{width:100%;height:44px;display:block;margin-top:12px}polyline{fill:none;stroke-width:1}.cpu{stroke:var(--acc)}.mem{stroke:var(--warn)}
+.empty{color:var(--mut);padding:56px;text-align:center;grid-column:1/-1;font-size:14px}
+.panel{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:22px 24px;max-width:880px}
+.panel h3{margin:0 0 6px;font-size:17px;font-weight:650}
+.hint{color:var(--mut);font-size:12px;margin-top:6px;line-height:1.6}
+.toast{position:fixed;right:24px;bottom:24px;background:var(--fg);color:var(--card);padding:11px 18px;border-radius:12px;font-size:13px;display:none;z-index:9;box-shadow:var(--shadow-h)}
+code{background:rgba(0,0,0,.06);padding:1px 6px;border-radius:5px;font-size:12px}
+:root[data-theme="dark"] code{background:rgba(255,255,255,.08)}
 .tag{font-size:11px;color:var(--mut)}
+.btn{background:var(--acc);color:#fff;border:0;border-radius:999px;padding:8px 18px;cursor:pointer;font-size:13px;font-weight:600}
+.btn:hover{filter:brightness(1.08)}.btn.ghost{background:var(--bg);border:1px solid var(--line2);color:var(--fg)}.btn:disabled{opacity:.5;cursor:not-allowed}
+.field{margin-bottom:16px}.field label{display:block;color:var(--mut);font-size:12px;margin-bottom:6px;font-weight:500}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+select,input[type=text],input[type=password],textarea{background:var(--input-bg);color:var(--input-fg);border:1px solid var(--line2);border-radius:10px;padding:9px 12px;font:13px -apple-system,"PingFang SC",sans-serif;outline:none}
+textarea.cmdbox{width:100%;min-height:110px;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:12px}th,td{text-align:left;padding:11px 12px;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:500;font-size:12px}
+
 </style></head><body>
-<header><span class="dot"></span><h1>tinyprobe 控制台</h1><button class="btn ghost" id="themeBtn" style="margin-left:auto;padding:4px 10px" onclick="toggleTheme()">🌙 暗色</button><span class="meta" id="meta">连接中…</span></header>
-<div class="tabs"><div class="tab active" data-v="hosts">主机</div><div class="tab" data-v="install">接入主机</div><div class="tab" data-v="update">远程更新</div><a class="tab" href="/screen" target="_blank" style="margin-left:auto;color:var(--cyan);text-decoration:none">中控大屏 ↗</a></div>
+<header>
+ <div class="logo">tiny<i>probe</i> <span class="tag" style="font-size:11px">中控控制台</span></div>
+ <button class="iconbtn" id="themeBtn" onclick="toggleTheme()">🌙 暗色</button>
+ <a class="iconbtn" href="/screen" target="_blank">中控大屏 ↗</a>
+ <div class="clock"><span id="clock">--:--:--</span><small id="meta">连接中…</small></div>
+</header>
+<div class="tabs"><div class="tab active" data-v="hosts">主机</div><div class="tab" data-v="install">接入主机</div><div class="tab" data-v="update">远程更新</div></div>
 <div class="view active" id="v-hosts"><div class="wrap" id="wrap"></div></div>
 <div class="view" id="v-install">
  <div class="panel">
@@ -558,7 +577,7 @@ code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
   </div>
   <div id="i-info" class="hint" style="margin-top:12px"></div>
   <div class="hint" style="margin-top:10px">
-   <b>前提条件：</b>GitHub Release <code>v1.3.2</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
+   <b>前提条件：</b>GitHub Release <code>v2.0.0</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
   </div>
  </div>
 </div>
@@ -605,14 +624,14 @@ async function load(){
   const w=document.getElementById('wrap');
   if(!s.hosts.length){w.innerHTML='<div class="empty">等待探针上报… 服务器执行：<code>curl -fsSL 安装URL | bash</code></div>'}
   else w.innerHTML=s.hosts.map(h=>{
-   const l=h.online?'<span class="badge">在线</span>':'<span class="badge off">离线</span>';
+   const l=h.online?'<span class="light ok">在线</span>':'<span class="light bad">离线</span>';
    const vu=(s.update.version&&h.version&&h.version!==s.update.version)?'<span class="badge old">'+H(h.version)+'</span>':'<span class="badge ver">'+H(h.version||'?')+'</span>';
    const m=h.mem||{},d=h.disk||{},n=h.net||{};
-   return '<div class="card '+(h.online?'':'off')+'"><div class="top"><span class="nm">'+hostName(h)+'</span>'+l+vu+'<button class="btn ghost" style="padding:2px 8px;font-size:11px;margin-left:6px" onclick="deleteHost(\\''+encodeURIComponent(h.name)+'\\')">删除</button><span class="sub">'+countryLabel(h)+' · '+H(h.arch||'')+' · '+H(h.cpus||'')+' 核</span></div>'
-    +'<div class="grid"><div><div class="k">CPU</div><div class="v">'+h.cpu+'%</div>'+bar(h.cpu)+'</div>'
-    +'<div><div class="k">内存</div><div class="v">'+m.percent+'% · '+human(m.used)+'/'+human(m.total)+'</div>'+bar(m.percent)+'</div>'
-    +'<div><div class="k">磁盘 '+H(d.path||'')+'</div><div class="v">'+d.percent+'% · '+human(d.used)+'/'+human(d.total)+'</div>'+bar(d.percent)+'</div>'
-    +'<div><div class="k">网络</div><div class="v">↓'+human(n.rx)+'/s ↑'+human(n.tx)+'/s</div><div class="k">运行 '+Math.floor((h.uptime||0)/86400)+'天'+Math.floor((h.uptime||0)%86400/3600)+'时</div></div></div>'+spark(h.history)+'</div>'
+   return '<div class="card '+(h.online?'':'off')+'"><div class="top"><span class="nm">'+hostName(h)+'</span>'+l+vu+'<button class="iconbtn" style="margin-left:auto;padding:3px 12px" onclick="deleteHost(\\''+encodeURIComponent(h.name)+'\\')">删除</button><span class="sub">'+countryLabel(h)+' · '+H(h.arch||'')+' · '+H(h.cpus||'')+' 核 · 运行 '+Math.floor((h.uptime||0)/86400)+'天'+Math.floor((h.uptime||0)%86400/3600)+'时</span></div>'
+    +'<div class="grid"><div class="metric"><div class="k">CPU</div><div class="v">'+h.cpu+'%</div>'+bar(h.cpu)+'</div>'
+    +'<div class="metric"><div class="k">内存</div><div class="v">'+m.percent+'% · '+human(m.used)+'/'+human(m.total)+'</div>'+bar(m.percent)+'</div>'
+    +'<div class="metric"><div class="k">磁盘 '+H(d.path||'')+'</div><div class="v">'+d.percent+'% · '+human(d.used)+'/'+human(d.total)+'</div>'+bar(d.percent)+'</div>'
+    +'<div class="metric"><div class="k">网络</div><div class="v">↓'+human(n.rx)+'/s ↑'+human(n.tx)+'/s</div></div></div>'+spark(h.history)+'</div>'
   }).join('');
   // Only rebuild the update table when its data actually changes; rebuilding
   // every 2s closes an open <select> dropdown. Skip entirely while a select is focused.
@@ -693,9 +712,11 @@ async function updateHost(name){
  try{const r=await fetch('/api/update/host',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},cfgHeaders()),body:JSON.stringify({name:nm,version:v})});const j=await r.json();toast(j.ok?(nm+' → '+v):(j.error||'失败'));load()}catch(e){toast('失败: '+e.message)}
 }
 (function(){const h=(location.hash||'').replace('#','');if(h==='install'||h==='update'){const t=Array.from(document.querySelectorAll('div.tab')).find(x=>x.dataset.v===h);if(t)t.click()}})();
+function tickClock(){const d=new Date(),e=document.getElementById('clock');if(e)e.textContent=d.toLocaleTimeString('zh-CN',{hour12:false})}
+setInterval(tickClock,1000);tickClock();
 function applyTheme(t){document.documentElement.setAttribute('data-theme',t);const b=document.getElementById('themeBtn');if(b)b.textContent=t==='light'?'☀️ 亮色':'🌙 暗色'}
 function toggleTheme(){const cur=document.documentElement.getAttribute('data-theme')||'dark';const next=cur==='light'?'dark':'light';localStorage.setItem('tp-theme',next);applyTheme(next)}
-applyTheme(localStorage.getItem('tp-theme')||'dark');
+applyTheme(localStorage.getItem('tp-theme')||'light');
 if(adminToken){const a=document.getElementById('c-admin'),b=document.getElementById('h-admin');if(a)a.value=adminToken;if(b)b.value=adminToken}
 load();setInterval(load,2000);
 </script></body></html>`;
@@ -703,60 +724,58 @@ load();setInterval(load,2000);
 // ------------------------------- BIG SCREEN -------------------------------
 const SCREEN_HTML = String.raw`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>tinyprobe · 中控大屏</title><style>
-:root{--bg:#050b17;--panel:rgba(16,32,58,.72);--bd:#1d3a63;--fg:#e8f4ff;--mut:#6f8bb3;--cyan:#00e5ff;--blue:#2f8fff;--grn:#00e59a;--org:#ffb020;--red:#ff4d5e;--grid:rgba(47,143,255,.04)}
-:root[data-theme="light"]{--bg:#eef2f8;--panel:rgba(255,255,255,.86);--bd:#c9d4e3;--fg:#16243d;--mut:#64748b;--cyan:#0a7fb5;--blue:#2563eb;--grn:#0f9d6e;--org:#c77d10;--red:#d1323f;--grid:rgba(37,99,235,.06)}
+/* tinyprobe big screen — Apple-inspired light dashboard (麦田风格) */
+:root{color-scheme:light;--bg:#f5f5f7;--panel:#fff;--bd:rgba(0,0,0,.07);--line2:rgba(0,0,0,.12);--fg:#1d1d1f;--mut:#6e6e73;--t3:#a1a1a6;--cyan:#0071e3;--blue:#0a66d1;--grn:#1f9d4c;--org:#c76a00;--red:#d70015;--grid:rgba(0,113,227,.05);--shadow:0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.06);--r:20px}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0d1117;--panel:#161b22;--bd:#30363d;--line2:#30363d;--fg:#e6edf3;--mut:#8b949e;--t3:#6e7681;--cyan:#58a6ff;--blue:#2f8fff;--grn:#3fb950;--org:#d29922;--red:#f85149;--grid:rgba(47,143,255,.04);--shadow:0 2px 12px rgba(0,0,0,.3)}
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:radial-gradient(ellipse at 50% -20%,#0d2749 0%,var(--bg) 60%);color:var(--fg);font-family:"Segoe UI",Arial,sans-serif;height:100vh;overflow:hidden;display:flex;flex-direction:column}
-:root[data-theme="light"] body{background:radial-gradient(ellipse at 50% -20%,#dce8f7 0%,var(--bg) 60%)}
-body::before{content:"";position:absolute;inset:0;background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:40px 40px;pointer-events:none}
-.head{flex:0 0 66px;display:flex;align-items:center;justify-content:center;position:relative;border-bottom:1px solid var(--bd)}
-.head h1{font-size:26px;letter-spacing:5px;font-weight:700;text-shadow:0 0 18px rgba(0,229,255,.6)}
-:root[data-theme="light"] .head h1{text-shadow:none}
-.head .en{position:absolute;top:44px;font-size:10px;letter-spacing:4px;color:var(--mut)}
-.head .clock{position:absolute;right:24px;text-align:right;font-size:20px;font-variant-numeric:tabular-nums;color:var(--cyan)}
-.head .clock small{display:block;font-size:11px;color:var(--mut);letter-spacing:1px}.flag{width:16px;height:11px;object-fit:cover;vertical-align:-1px;border-radius:1px;margin-right:3px;box-shadow:0 0 0 1px rgba(127,127,127,.25)}
-.theme-btn{position:absolute;right:190px;top:22px;background:var(--panel);border:1px solid var(--bd);color:var(--fg);border-radius:6px;padding:5px 11px;cursor:pointer;font-size:12px}
+body{background:radial-gradient(70% 50% at 12% -8%,rgba(0,113,227,.10),transparent 70%),radial-gradient(60% 45% at 95% 0%,rgba(255,36,66,.06),transparent 70%),var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif;height:100vh;overflow:hidden;display:flex;flex-direction:column;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+.head{flex:0 0 72px;display:flex;align-items:center;justify-content:center;position:relative;border-bottom:1px solid var(--bd)}
+.head h1{font-size:24px;letter-spacing:.02em;font-weight:700}.head h1 i{font-style:normal;color:var(--cyan)}
+.head .en{position:absolute;top:46px;font-size:10px;letter-spacing:3px;color:var(--t3)}
+.head .clock{position:absolute;right:26px;text-align:right;font-size:28px;font-weight:300;color:var(--fg)}
+.head .clock small{display:block;font-size:11px;color:var(--mut)}.flag{width:17px;height:12px;object-fit:cover;vertical-align:-2px;border-radius:2px;margin-right:4px;box-shadow:0 0 0 1px rgba(0,0,0,.1)}
+.theme-btn{position:absolute;right:190px;top:22px;background:var(--panel);border:1px solid var(--line2);color:var(--fg);border-radius:999px;padding:6px 14px;cursor:pointer;font-size:12px;box-shadow:var(--shadow)}
 .theme-btn:hover{border-color:var(--cyan)}
-.head .link{position:absolute;left:24px;font-size:12px;color:var(--mut)}.head .link a{color:var(--cyan);text-decoration:none}
-.grid{flex:1;display:grid;grid-template-columns:300px 1fr 300px;grid-template-rows:1fr 240px;gap:12px;padding:14px 16px;min-height:0}
-.panel{background:var(--panel);border:1px solid var(--bd);border-radius:6px;position:relative;padding:12px 14px;overflow:hidden;backdrop-filter:blur(4px)}
-.panel::before,.panel::after{content:"";position:absolute;width:14px;height:14px;border-color:var(--cyan);border-style:solid}.panel::before{left:-1px;top:-1px;border-width:2px 0 0 2px}.panel::after{right:-1px;bottom:-1px;border-width:0 2px 2px 0}
-.ttl{font-size:13px;color:var(--cyan);letter-spacing:2px;margin-bottom:10px;padding-left:10px;border-left:3px solid var(--cyan)}
-.ttl small{float:right;color:var(--mut);font-size:10px;letter-spacing:0}
+.head .link{position:absolute;left:26px;font-size:12px;color:var(--mut)}.head .link a{color:var(--cyan);text-decoration:none;font-weight:500}
+.grid{flex:1;display:grid;grid-template-columns:300px 1fr 300px;grid-template-rows:1fr 240px;gap:16px;padding:16px 20px;min-height:0}
+.panel{background:var(--panel);border-radius:var(--r);box-shadow:var(--shadow);position:relative;padding:16px 18px;overflow:hidden}
+.ttl{font-size:13px;color:var(--fg);font-weight:650;margin-bottom:12px;padding-left:11px;border-left:3px solid var(--cyan)}
+.ttl small{float:right;color:var(--mut);font-size:11px;font-weight:400}
 /* KPI */
-.kpis{grid-column:2;grid-row:1;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:110px 1fr;gap:12px;min-height:0}
-.kpi{display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--panel);border:1px solid var(--bd);border-radius:6px;position:relative}
-.kpi .num{font-size:46px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1;text-shadow:0 0 16px currentColor}
-.kpi .lbl{font-size:12px;color:var(--mut);margin-top:8px;letter-spacing:1px}
-.kpi .unit{font-size:16px;color:var(--mut);margin-left:2px}
-.chart{grid-column:2;grid-row:2;display:grid;grid-template-columns:1fr 1fr;gap:12px;min-height:0}
+.kpis{grid-column:2;grid-row:1;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:110px 1fr;gap:16px;min-height:0}
+.kpi{display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--panel);border-radius:var(--r);box-shadow:var(--shadow);position:relative}
+.kpi .num{font-size:46px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1;color:var(--cyan)}
+.kpi .lbl{font-size:12px;color:var(--mut);margin-top:10px}
+.kpi .unit{font-size:15px;color:var(--mut);margin-left:2px}
+.chart{grid-column:2;grid-row:2;display:grid;grid-template-columns:1fr 1fr;gap:16px;min-height:0}
 .chart .panel{display:flex;flex-direction:column}
 .chart svg{width:100%;height:100%;flex:1}
 /* left / right */
-.left{grid-column:1;grid-row:1/3;display:flex;flex-direction:column;gap:12px;min-height:0}
-.right{grid-column:3;grid-row:1/3;display:flex;flex-direction:column;gap:12px;min-height:0}
+.left{grid-column:1;grid-row:1/3;display:flex;flex-direction:column;gap:16px;min-height:0}
+.right{grid-column:3;grid-row:1/3;display:flex;flex-direction:column;gap:16px;min-height:0}
 .donut-wrap{display:flex;align-items:center;gap:10px;flex:1}
-.donut{width:120px;height:120px;flex:0 0 120px}
-.legend{flex:1;font-size:12px}.legend div{display:flex;justify-content:space-between;padding:3px 0;color:var(--mut)}
+.donut{width:118px;height:118px;flex:0 0 118px}
+.legend{flex:1;font-size:12px}.legend div{display:flex;justify-content:space-between;padding:4px 0;color:var(--mut)}
 .legend b{color:var(--fg);font-variant-numeric:tabular-nums}
-.dot{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
 .bars{flex:1;display:flex;flex-direction:column;justify-content:space-around}
-.brow{font-size:11px}.brow .t{display:flex;justify-content:space-between;color:var(--mut);margin-bottom:3px}
-.btrack{height:8px;background:#0c1e33;border-radius:4px;overflow:hidden}.bfill{height:100%;border-radius:4px;transition:width .6s}
-.alerts{flex:1;overflow:hidden;font-size:12px}.alert{padding:7px 8px;margin-bottom:6px;border-left:3px solid var(--org);background:rgba(255,176,32,.08);border-radius:3px;color:#ffd98a}
-.alert.crit{border-color:var(--red);background:rgba(255,77,94,.1);color:#ffb3ba}
+.brow{font-size:11px}.brow .t{display:flex;justify-content:space-between;color:var(--mut);margin-bottom:4px}
+.btrack{height:7px;background:rgba(0,0,0,.08);border-radius:4px;overflow:hidden}.bfill{height:100%;border-radius:4px;transition:width .6s}
+.alerts{flex:1;overflow:hidden;font-size:12px}.alert{padding:8px 10px;margin-bottom:7px;border-left:3px solid var(--org);background:var(--warn-bg,#fff1dc);border-radius:9px;color:var(--fg)}
+.alert.crit{border-color:var(--red);background:var(--crit-bg,#fde8ea)}
 .alert .tm{color:var(--mut);font-size:10px;margin-right:6px}
 .ok-empty{color:var(--grn);font-size:12px;text-align:center;padding:20px 0}
-.rank{flex:1;overflow:hidden;font-size:12px}.rk{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid rgba(29,58,99,.5)}
-.rk .n{width:18px;color:var(--mut);text-align:center}.rk .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rk .mini{width:70px;height:6px;background:#0c1e33;border-radius:3px;overflow:hidden}.rk .mini i{display:block;height:100%}.rk .v{width:40px;text-align:right;font-variant-numeric:tabular-nums;color:var(--cyan)}
+.rank{flex:1;overflow:hidden;font-size:12px}.rk{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--bd)}
+.rk .n{width:18px;color:var(--t3);text-align:center}.rk .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rk .mini{width:70px;height:6px;background:rgba(0,0,0,.08);border-radius:3px;overflow:hidden}.rk .mini i{display:block;height:100%}.rk .v{width:40px;text-align:right;font-variant-numeric:tabular-nums;color:var(--cyan)}
 .matrix{grid-column:2;grid-row:1;display:none}
-.archbar{display:flex;flex-wrap:wrap;gap:6px}.ach{font-size:11px;padding:3px 9px;border:1px solid var(--bd);border-radius:12px;color:var(--mut)}.ach b{color:var(--cyan);margin-left:4px}
+.archbar{display:flex;flex-wrap:wrap;gap:7px}.ach{font-size:11px;padding:4px 10px;border:1px solid var(--line2);border-radius:999px;color:var(--mut)}.ach b{color:var(--cyan);margin-left:5px}
+
 </style></head><body>
 <div class="head">
  <div class="link">控制台 <a href="/">/ 返回</a> · <a href="/#install">/ 接入命令</a></div>
  <button class="theme-btn" id="themeBtn" onclick="toggleTheme()">🌙 暗色</button>
- <h1>TINYPROBE 服务器监控中心</h1><div class="en">GLOBAL INFRASTRUCTURE MONITORING CENTER</div>
+ <h1>tiny<i>probe</i> 服务器监控中心</h1><div class="en">GLOBAL INFRASTRUCTURE MONITORING CENTER</div>
  <div class="clock"><span id="clock">--:--:--</span><small id="date">----</small></div>
 </div>
 <div class="grid">
@@ -839,7 +858,7 @@ function render(s){
 }
 function applyTheme(t){document.documentElement.setAttribute('data-theme',t);const b=document.getElementById('themeBtn');if(b)b.textContent=t==='light'?'☀️ 亮色':'🌙 暗色'}
 function toggleTheme(){const cur=document.documentElement.getAttribute('data-theme')||'dark';const next=cur==='light'?'dark':'light';localStorage.setItem('tp-theme',next);applyTheme(next)}
-applyTheme(localStorage.getItem('tp-theme')||'dark');
+applyTheme(localStorage.getItem('tp-theme')||'light');
 load();setInterval(load,2000);
 </script></body></html>`;
 
@@ -874,7 +893,7 @@ const server = http.createServer((req, res) => {
   // Self-hosted download source: serve installers + binaries so agents never
   // need to reach GitHub. Whitelist filenames to prevent path traversal.
   if (u.pathname.startsWith('/dl/')) {
-    // Optional version segment is ignored: /dl/v1.3.2/probe-linux-amd64
+    // Optional version segment is ignored: /dl/v2.0.0/probe-linux-amd64
     // resolves to the current dist file, enabling self-hosted remote updates.
     let name = u.pathname.slice(4).replace(/^\//, '');
     const vm = name.match(/^v?[\d.]+\/(.+)$/);
