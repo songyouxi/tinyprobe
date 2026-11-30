@@ -385,7 +385,7 @@ function handleApi(req, res, u) {
     // Download strategy: by default serve everything from THIS hub (/dl/) so
     // agents never need to reach GitHub. Pass ?source=github to use releases.
     const source = (u.searchParams.get('source') || 'hub').toLowerCase();
-    const ver = (update.version || 'v1.3.1');
+    const ver = (update.version || 'v1.3.2');
     const version = (u.searchParams.get('version') || ver).trim();
     const token = TOKEN || '';
     const tokenB64 = token ? Buffer.from(token, 'utf8').toString('base64') : '';
@@ -417,7 +417,7 @@ function handleApi(req, res, u) {
     }
     return json(res, 200, {
       command, hubBase, name, os, version, repo, source,
-      hasToken: !!token, installUrl,
+      token, hasToken: !!token, installUrl,
     });
   }
 
@@ -558,7 +558,7 @@ code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
   </div>
   <div id="i-info" class="hint" style="margin-top:12px"></div>
   <div class="hint" style="margin-top:10px">
-   <b>前提条件：</b>GitHub Release <code>v1.3.1</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
+   <b>前提条件：</b>GitHub Release <code>v1.3.2</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
   </div>
  </div>
 </div>
@@ -599,6 +599,7 @@ function syncAdmin(v){v=(v||'').trim();adminToken=v;if(v)sessionStorage.setItem(
 function cfgHeaders(){const a=document.getElementById('c-admin'),b=document.getElementById('h-admin');const v=(a&&a.value.trim())||(b&&b.value.trim())||adminToken;if(v&&v!==adminToken)syncAdmin(v);return v?{'X-Admin-Token':v}:{}}
 async function load(){
  try{
+  if(!window._tokenLoaded){window._tokenLoaded=true;fetch('/api/bootstrap?name=__ui__').then(r=>r.json()).then(j=>{if(j&&j.token&&!adminToken)syncAdmin(j.token)}).catch(()=>{});}
   const s=await(await fetch('/api/data',{cache:'no-store'})).json();
   document.getElementById('meta').textContent='主机 '+s.hosts.length+' · 目标版本 '+(s.update.version||'未设置')+' · '+new Date(s.now).toLocaleTimeString();
   const w=document.getElementById('wrap');
@@ -873,7 +874,7 @@ const server = http.createServer((req, res) => {
   // Self-hosted download source: serve installers + binaries so agents never
   // need to reach GitHub. Whitelist filenames to prevent path traversal.
   if (u.pathname.startsWith('/dl/')) {
-    // Optional version segment is ignored: /dl/v1.3.1/probe-linux-amd64
+    // Optional version segment is ignored: /dl/v1.3.2/probe-linux-amd64
     // resolves to the current dist file, enabling self-hosted remote updates.
     let name = u.pathname.slice(4).replace(/^\//, '');
     const vm = name.match(/^v?[\d.]+\/(.+)$/);
