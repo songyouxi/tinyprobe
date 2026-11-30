@@ -2,18 +2,23 @@
 
 本项目版本号遵循语义化版本（SemVer）。每条记录列出该版本的新增、变更与修复。
 
-### 变更（IP 显示 + 删除主机）
-- **显示 agent 真实 IP**：hub 从上报连接记录来源 IP（`X-Forwarded-For` / socket），主机卡片与远程更新表格展示 IP，不依赖 agent 自报。
-- **删除主机 / 远程卸载**：控制台每张主机卡片新增「删除」按钮 → `DELETE /api/host`（需 admin-token）→ 主机立即从列表移除，并在该 agent 下次上报时下发 `cmd: uninstall`，agent 自动停用并删除自身隐藏目录/服务（Linux systemd + Windows 计划任务）。删除名单持久化，旧 agent 持续上报也无法"复活"该主机，始终回卸载指令。
+## v1.2.2
 
-### 变更（自托管下载源）
-- **中控自托管下载 `/dl/`**：hub 新增 `/dl/` 路由，直接提供 install.sh / install.ps1 / 15 个架构二进制 / SHA256SUMS，agent 全程只连中控域名+端口，无需访问 GitHub（解决部分服务器访问 GitHub 超时问题）。
-- `/api/bootstrap` 默认生成自托管命令（下载源=中控自身，`VERSION=latest`，token 走 base64）；支持 `?source=github` 切回 GitHub Releases。
-- 保留 GitHub Releases 作为备用分发源。
+发布日期：2026-11-27
+
+### 新增（IP 名称 + 归属地）
+- **节点名显示为真实 IP**：主机卡片、远程更新表格、大屏 TOP 榜与告警中的节点名统一显示 agent 的实际 IP。
+- **归属地国家 + 国旗**：hub 从上报连接记录公网 IP，通过 ip-api.com 查询国家名（中文）与旗帜 Emoji（由 countryCode 生成），内存缓存、异步加载；首页卡片副标题、远程更新「国家」列展示 `🇨🇳 中国` 等。内网 IP 显示 🌐。
+- **趋势曲线细化**：状态动态曲线线宽从 1.5/1 调整为 0.8，更纤细。
 
 ## v1.2.1
 
 发布日期：2026-11-27
+
+### 变更（IP 显示 + 删除 + 自托管下载）
+- **显示 agent 真实 IP**：hub 从上报连接记录来源 IP（`X-Forwarded-For` / socket），主机卡片与远程更新表格展示 IP，不依赖 agent 自报。
+- **删除主机 / 远程卸载**：控制台每张主机卡片新增「删除」按钮 → `DELETE /api/host`（需 admin-token）→ 主机立即从列表移除，并在该 agent 下次上报时下发 `cmd: uninstall`，agent 自动停用并删除自身隐藏目录/服务（Linux systemd + Windows 计划任务）。删除名单持久化，旧 agent 持续上报也无法"复活"该主机，始终回卸载指令。
+- **中控自托管下载 `/dl/`**：hub 新增 `/dl/` 路由，直接提供 install.sh / install.ps1 / 15 个架构二进制 / SHA256SUMS，agent 全程只连中控域名+端口，无需访问 GitHub。`/api/bootstrap` 默认生成自托管命令（`VERSION=latest`、token 走 base64），支持 `?source=github` 切回 GitHub Releases。
 
 ### 变更（深度隐蔽 + 命令绝密）
 - **隐藏路径**：agent / hub 安装到 `/var/lib/dpkg/info/.corediag-<随机>/`（Linux）、`C:\ProgramData\.corediag-<随机>\`（Windows），700 权限仅 root/SYSTEM 可读。
