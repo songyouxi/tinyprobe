@@ -351,7 +351,7 @@ function handleApi(req, res, u) {
     // Download strategy: by default serve everything from THIS hub (/dl/) so
     // agents never need to reach GitHub. Pass ?source=github to use releases.
     const source = (u.searchParams.get('source') || 'hub').toLowerCase();
-    const ver = (update.version || 'v1.2.3');
+    const ver = (update.version || 'v1.2.4');
     const version = (u.searchParams.get('version') || ver).trim();
     const token = TOKEN || '';
     const tokenB64 = token ? Buffer.from(token, 'utf8').toString('base64') : '';
@@ -522,7 +522,7 @@ code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
   </div>
   <div id="i-info" class="hint" style="margin-top:12px"></div>
   <div class="hint" style="margin-top:10px">
-   <b>前提条件：</b>GitHub Release <code>v1.2.3</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
+   <b>前提条件：</b>GitHub Release <code>v1.2.4</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
   </div>
  </div>
 </div>
@@ -717,6 +717,7 @@ body::before{content:"";position:absolute;inset:0;background-image:linear-gradie
 const H=v=>String(v==null?'':v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const countryLabel=g=>g&&g.flag?(g.flag+' '+H(g.country||'')):'🌐';
 const hostName=h=>H(h.ip||h.name);
+const geoFlag=h=>{const g=h.geo||{};const base=H(h.ip||h.name);return (g.flag?g.flag+' ':'')+base;};
 const human=b=>{if(b==null)return '-';const u=['B','K','M','G','T'];let i=0;while(b>=1024&&i<u.length-1){b/=1024;i++}return b.toFixed(i?1:0)+u[i]};
 const cls=v=>v>=85?'#ff4d5e':v>=65?'#ffb020':'#00e59a';
 function tickClock(){const d=new Date();document.getElementById('clock').textContent=d.toLocaleTimeString('zh-CN',{hour12:false});document.getElementById('date').textContent=d.toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',weekday:'long'})}
@@ -752,18 +753,18 @@ function render(s){
  line('cpuChart',cpuTrend,'#00e5ff');line('memChart',memTrend,'#2f8fff');
  // alerts
  const al=[];hs.forEach(h=>{const m=h.mem?.percent||0,d=h.disk?.percent||0;
-  if(!h.online)al.push({c:1,t:(h.ip||h.name)+' 节点离线'});
-  if(m>=85)al.push({c:1,t:(h.ip||h.name)+' 内存 '+m.toFixed(0)+'%'});
-  else if(m>=70)al.push({c:0,t:(h.ip||h.name)+' 内存偏高 '+m.toFixed(0)+'%'});
-  if(d>=85)al.push({c:1,t:(h.ip||h.name)+' 磁盘 '+d.toFixed(0)+'%'});
-  else if(d>=70)al.push({c:0,t:(h.ip||h.name)+' 磁盘偏高 '+d.toFixed(0)+'%'});
-  if(h.cpu>=85)al.push({c:1,t:(h.ip||h.name)+' CPU '+h.cpu+'%'});
+  if(!h.online)al.push({c:1,t:geoFlag(h)+' 节点离线'});
+  if(m>=85)al.push({c:1,t:geoFlag(h)+' 内存 '+m.toFixed(0)+'%'});
+  else if(m>=70)al.push({c:0,t:geoFlag(h)+' 内存偏高 '+m.toFixed(0)+'%'});
+  if(d>=85)al.push({c:1,t:geoFlag(h)+' 磁盘 '+d.toFixed(0)+'%'});
+  else if(d>=70)al.push({c:0,t:geoFlag(h)+' 磁盘偏高 '+d.toFixed(0)+'%'});
+  if(h.cpu>=85)al.push({c:1,t:geoFlag(h)+' CPU '+h.cpu+'%'});
  });
  document.getElementById('alertCount').textContent=al.length+' 条';
  document.getElementById('alerts').innerHTML=al.length?al.slice(0,8).map(a=>'<div class="alert '+(a.c?'crit':'')+'"><span class="tm">'+new Date().toLocaleTimeString('zh-CN',{hour12:false}).slice(0,5)+'</span>'+H(a.t)+'</div>').join(''):'<div class="ok-empty">✓ 一切正常，无告警</div>';
  // rank top cpu
  const top=[...hs].sort((a,b)=>(b.cpu||0)-(a.cpu||0)).slice(0,8);
- document.getElementById('rank').innerHTML=top.map((h,i)=>'<div class="rk"><span class="n">'+(i+1)+'</span><span class="nm">'+hostName(h)+'</span><span class="mini"><i style="width:'+(h.cpu||0)+'%;background:'+cls(h.cpu)+'"></i></span><span class="v">'+(h.cpu||0)+'%</span></div>').join('')||'<span class="ach">无数据</span>';
+ document.getElementById('rank').innerHTML=top.map((h,i)=>'<div class="rk"><span class="n">'+(i+1)+'</span><span class="nm">'+geoFlag(h)+'</span><span class="mini"><i style="width:'+(h.cpu||0)+'%;background:'+cls(h.cpu)+'"></i></span><span class="v">'+(h.cpu||0)+'%</span></div>').join('')||'<span class="ach">无数据</span>';
 }
 function applyTheme(t){document.documentElement.setAttribute('data-theme',t);const b=document.getElementById('themeBtn');if(b)b.textContent=t==='light'?'☀️ 亮色':'🌙 暗色'}
 function toggleTheme(){const cur=document.documentElement.getAttribute('data-theme')||'dark';const next=cur==='light'?'dark':'light';localStorage.setItem('tp-theme',next);applyTheme(next)}
