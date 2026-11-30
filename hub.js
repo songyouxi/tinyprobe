@@ -392,7 +392,7 @@ header h1{font-size:16px;margin:0}.dot{width:8px;height:8px;border-radius:50%;ba
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px}.k{color:var(--mut);font-size:12px}.v{font-variant-numeric:tabular-nums}
 .bar{height:6px;border-radius:4px;background:#21262d;overflow:hidden;margin-top:3px}.bar>i{display:block;height:100%;background:var(--ok);border-radius:4px}
 .bar.warn>i{background:var(--warn)}.bar.crit>i{background:var(--bad)}
-svg{width:100%;height:46px;display:block;margin-top:10px}polyline{fill:none;stroke-width:1.5}.cpu{stroke:var(--acc)}.mem{stroke:var(--warn)}
+svg{width:100%;height:46px;display:block;margin-top:10px}polyline{fill:none;stroke-width:0.8}.cpu{stroke:var(--acc)}.mem{stroke:var(--warn)}
 .empty{color:var(--mut);padding:40px;text-align:center;grid-column:1/-1}
 table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--bd)}th{color:var(--mut);font-weight:500}
 .btn{background:#1f6feb;color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer;font-size:13px}.btn:hover{background:#388bfd}
@@ -606,7 +606,7 @@ const human=b=>{if(b==null)return '-';const u=['B','K','M','G','T'];let i=0;whil
 const cls=v=>v>=85?'#ff4d5e':v>=65?'#ffb020':'#00e59a';
 function tickClock(){const d=new Date();document.getElementById('clock').textContent=d.toLocaleTimeString('zh-CN',{hour12:false});document.getElementById('date').textContent=d.toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',weekday:'long'})}
 setInterval(tickClock,1000);tickClock();
-function line(svgId,vals,color){const el=document.getElementById(svgId);if(!vals.length){el.innerHTML='';return}const n=vals.length,w=100,h=40;const pts=vals.map((v,i)=>(i/(n-1||1)*w).toFixed(2)+','+(h-Math.min(100,v)/100*h).toFixed(2)).join(' ');const area='0,'+h+' '+pts+' '+w+','+h;el.innerHTML='<defs><linearGradient id="g'+svgId+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="'+color+'" stop-opacity=".35"/><stop offset="1" stop-color="'+color+'" stop-opacity="0"/></linearGradient></defs><polygon points="'+area+'" fill="url(#g'+svgId+')"/><polyline points="'+pts+'" fill="none" stroke="'+color+'" stroke-width="1"/>';}
+function line(svgId,vals,color){const el=document.getElementById(svgId);if(!vals.length){el.innerHTML='';return}const n=vals.length,w=100,h=40;const pts=vals.map((v,i)=>(i/(n-1||1)*w).toFixed(2)+','+(h-Math.min(100,v)/100*h).toFixed(2)).join(' ');const area='0,'+h+' '+pts+' '+w+','+h;el.innerHTML='<defs><linearGradient id="g'+svgId+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="'+color+'" stop-opacity=".35"/><stop offset="1" stop-color="'+color+'" stop-opacity="0"/></linearGradient></defs><polygon points="'+area+'" fill="url(#g'+svgId+')"/><polyline points="'+pts+'" fill="none" stroke="'+color+'" stroke-width="0.8"/>';}
 function load(){
  try{fetch('/api/data',{cache:'no-store'}).then(r=>r.json()).then(s=>render(s)).catch(e=>{}) }catch(e){}
 }
