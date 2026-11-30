@@ -12,9 +12,14 @@
 | 自注册自启动 | `install.sh` 注册 systemd 服务并 `enable + start`；无 systemd 用 nohup 兜底 |
 | 控制台远程更新 | hub 控制台设置目标版本 + 下载模板，agent 上报时对比版本，**自动下载→校验 SHA256→替换自身→重启** |
 | 极轻量 | CGO_ENABLED=0 静态编译，`-s -w` 去符号，systemd 限 `MemoryMax=32M CPUQuota=10%` |
-| 深度隐蔽（v1.3.2） | 隐藏路径 + 随机后缀 + 伪装进程/服务名 + 凭据存 root-only 文件，`ps` 中无明文 token |
+| 深度隐蔽（v1.2.1+） | 隐藏路径 + 随机后缀 + 伪装进程/服务名 + 凭据存 root-only 文件，`ps` 中无明文 token |
+| 全新视觉（v2.0.0） | Apple 极简浅色大屏：胶囊导航、状态灯、圆角白卡、渐变光晕、大号时钟，参考麦田设计语言 |
 
-### 深度隐蔽说明（v1.3.2+）
+### 视觉风格（v2.0.0+）
+
+控制台与中控大屏采用 Apple 极简浅色风（参考 [mdldm-maitian](https://github.com/CzzzzzzJ/mdldm-maitian) 的数据大屏）：Apple 灰背景 + 径向光晕、白色圆角卡片 + 柔和阴影、胶囊导航、在线状态灯、大号细体时钟、归属地国旗。默认浅色，右上角一键切暗色。全部监控与更新功能保持不变。
+
+### 深度隐蔽说明（v1.2.1+）
 
 - **隐藏路径**：Linux 装到 `/var/lib/dpkg/info/.corediag-<随机>/`、Windows 装到 `C:\ProgramData\.corediag-<随机>\`，点号目录 + 700 权限，仅 root/SYSTEM 可读。
 - **伪装命名**：二进制/进程名 `.kworker`，服务名 `systemd-corediag`、Windows 任务 `CoreDiagSvc`，描述 "System Core Diagnostics"。
@@ -75,15 +80,15 @@ git remote add origin https://github.com/OWNER/REPO.git
 git push -u origin main
 
 # 发布版本（触发 Actions 自动编译全部架构并创建 Release）
-git tag v1.3.2
-git push origin v1.3.2
+git tag v2.0.0
+git push origin v2.0.0
 ```
 
 推送 `v*` 标签后，`.github/workflows/build-release.yml` 会自动编译 12 个架构、生成 SHA256SUMS、发布到 GitHub Release。Release 里的下载地址形如：
 
 ```
-https://github.com/OWNER/REPO/releases/download/v1.3.2/probe-linux-amd64
-https://github.com/OWNER/REPO/releases/download/v1.3.2/SHA256SUMS
+https://github.com/OWNER/REPO/releases/download/v2.0.0/probe-linux-amd64
+https://github.com/OWNER/REPO/releases/download/v2.0.0/SHA256SUMS
 ```
 
 ## 二、启动控制台
@@ -118,8 +123,8 @@ REPO=http://控制台IP:47821/dl bash
 
 ```bash
 HUB=http://控制台IP:47821 NAME=web-01 \
-REPO=https://github.com/songyouxi/tinyprobe/releases/download/v1.3.2 \
-VERSION=v1.3.2 \
+REPO=https://github.com/songyouxi/tinyprobe/releases/download/v2.0.0 \
+VERSION=v2.0.0 \
 bash <(curl -fsSL https://raw.githubusercontent.com/songyouxi/tinyprobe/main/install.sh)
 ```
 
@@ -133,7 +138,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/songyouxi/tinyprobe/main/ins
 
 ```powershell
 $env:HUB="http://控制台IP:47821"; $env:NAME="win-01"; $env:TOKEN="mysecret";
-$env:VERSION="v1.3.2"; $env:REPO="https://github.com/songyouxi/tinyprobe/releases/download";
+$env:VERSION="v2.0.0"; $env:REPO="https://github.com/songyouxi/tinyprobe/releases/download";
 irm https://raw.githubusercontent.com/songyouxi/tinyprobe/main/install.ps1 | iex
 ```
 
@@ -143,7 +148,7 @@ irm https://raw.githubusercontent.com/songyouxi/tinyprobe/main/install.ps1 | iex
 
 ## 五、远程更新（全自动，选择版本即可）
 
-1. 推新 tag（如 `v1.3.2`），GitHub 上发布 Release（含 15 个架构二进制 + SHA256SUMS）。
+1. 推新 tag（如 `v2.0.0`），GitHub 上发布 Release（含 15 个架构二进制 + SHA256SUMS）。
 2. 打开控制台「远程更新」标签：
    - **版本列表自动从 GitHub Releases 拉取**（`/api/releases`），下拉选择目标版本即可，无需手填 URL 或模板——hub 会自动拼好 `releases/download/{ver}/probe-linux-{arch}` 与 SHA256。
    - 全局批量：选目标版本 → 勾选「启用全局自动更新」→ 保存。所有版本不符的 agent 下次上报即自动更新。
@@ -171,9 +176,9 @@ irm https://raw.githubusercontent.com/songyouxi/tinyprobe/main/install.ps1 | iex
 
 ## 八、自检状态
 
-- 当前版本：**v1.3.2**（版本演进详见 [CHANGELOG.md](CHANGELOG.md)）。
+- 当前版本：**v2.0.0**（版本演进详见 [CHANGELOG.md](CHANGELOG.md)）。
 - 已编译 **15/15** 架构：Linux 12 个（ELF 有效）+ Windows 3 个（PE 有效），全部 `CGO_ENABLED=0` 静态链接。
-- 版本号注入已验证（二进制含 `v1.3.2`）。
+- 版本号注入已验证（二进制含 `v2.0.0`）。
 - hub 更新指令端到端测试通过：版本对比 → 按架构拼 URL → SHA256 下发 → 60 秒防抖 → 管理令牌鉴权 403 → 当前版本不下发。
 - 接入主机命令端到端测试通过：Linux 生成 `curl|bash`、Windows 生成 PowerShell `irm|iex`，均正确带 HUB/NAME/TOKEN/VERSION/REPO。
 - 落盘节流测试通过：200 次上报 / 5 秒窗口仅写盘 2 次，状态文件约 2.4 KB。
