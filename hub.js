@@ -385,7 +385,7 @@ function handleApi(req, res, u) {
     // Download strategy: by default serve everything from THIS hub (/dl/) so
     // agents never need to reach GitHub. Pass ?source=github to use releases.
     const source = (u.searchParams.get('source') || 'hub').toLowerCase();
-    const ver = (update.version || 'v1.2.9');
+    const ver = (update.version || 'v1.3.0');
     const version = (u.searchParams.get('version') || ver).trim();
     const token = TOKEN || '';
     const tokenB64 = token ? Buffer.from(token, 'utf8').toString('base64') : '';
@@ -558,7 +558,7 @@ code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
   </div>
   <div id="i-info" class="hint" style="margin-top:12px"></div>
   <div class="hint" style="margin-top:10px">
-   <b>前提条件：</b>GitHub Release <code>v1.2.9</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
+   <b>前提条件：</b>GitHub Release <code>v1.3.0</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
   </div>
  </div>
 </div>
@@ -648,9 +648,21 @@ function verKey(v){const m=String(v||'').match(/v?(\d+)\.(\d+)\.(\d+)/);return m
 function isUpgrade(cur,target){return verKey(target)>verKey(cur)}
 function releaseOptions(name,cur){
  const chosen=hostSel[name]||'';
- const ups=releaseTags.filter(v=>isUpgrade(cur,v));
- const opts=ups.map(v=>'<option value="'+H(v)+'"'+(v===chosen?' selected':'')+'>'+H(v)+'</option>').join('');
- return opts||'<option value="">无更高版本</option>';
+ const ck=verKey(cur);
+ // sort releases newest first
+ const tags=releaseTags.slice().sort((a,b)=>verKey(b)-verKey(a));
+ if(!tags.length)return '<option value="">'+H(cur||'-')+'</option>';
+ const opts=tags.map(v=>{
+  const k=verKey(v);
+  const up=k>ck, same=k===ck, down=k<ck;
+  let label=H(v);
+  if(same)label+=' (当前版本)';
+  else if(down)label+=' (降级)';
+  const dis=(down||same)?' disabled':'';
+  const sel=same?' selected':'';
+  return '<option value="'+H(v)+'"'+dis+sel+'>'+label+'</option>';
+ }).join('');
+ return opts;
 }
 async function loadReleases(force){
  try{const r=await fetch('/api/releases'+(force?'?refresh=1':''));const j=await r.json();releaseTags=(j.releases||[]).map(x=>x.tag).filter(Boolean);
@@ -853,7 +865,7 @@ const server = http.createServer((req, res) => {
   // Self-hosted download source: serve installers + binaries so agents never
   // need to reach GitHub. Whitelist filenames to prevent path traversal.
   if (u.pathname.startsWith('/dl/')) {
-    // Optional version segment is ignored: /dl/v1.2.9/probe-linux-amd64
+    // Optional version segment is ignored: /dl/v1.3.0/probe-linux-amd64
     // resolves to the current dist file, enabling self-hosted remote updates.
     let name = u.pathname.slice(4).replace(/^\//, '');
     const vm = name.match(/^v?[\d.]+\/(.+)$/);
