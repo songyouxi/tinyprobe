@@ -1,7 +1,7 @@
 # tinyprobe Windows 一键安装 / 自注册 / 自启动脚本
 # 用法（PowerShell 管理员）:
 #   $env:HUB="http://控制端IP:47821"; $env:NAME="web-01"; $env:TOKEN="secret";
-#   $env:REPO="https://github.com/songyouxi/tinyprobe/releases/download"; $env:VERSION="v1.2.8";
+#   $env:REPO="https://github.com/songyouxi/tinyprobe/releases/download"; $env:VERSION="v1.2.9";
 #   iwr https://raw.githubusercontent.com/songyouxi/tinyprobe/main/install.ps1 | iex
 #
 # 一行版（irm | iex）：
@@ -16,7 +16,7 @@ if (-not $TOKEN -and $TOKEN_B64) {
   $TOKEN = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($TOKEN_B64))
 }
 $REPO     = if ($env:REPO)    { $env:REPO }    else { 'https://github.com/songyouxi/tinyprobe/releases/download' }
-$VERSION  = if ($env:VERSION) { $env:VERSION } else { 'v1.2.8' }
+$VERSION  = if ($env:VERSION) { $env:VERSION } else { 'v1.2.9' }
 $SERVICE  = if ($env:SERVICE) { $env:SERVICE } else { 'CoreDiagNode' }
 $INTERVAL = if ($env:INTERVAL){ $env:INTERVAL }else { '2' }
 # 隐蔽：ProgramData 下点号目录 + 随机后缀，二进制伪装为 .kworker.exe
