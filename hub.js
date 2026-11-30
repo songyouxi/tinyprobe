@@ -55,6 +55,7 @@ const defaultUpdate = {
   armed: false,                      // master switch: only when true are commands issued
   perArch: {},                       // { "amd64": {"version":"v1.1.0","url":"...","sha256":"..."} } manual override
   shaCache: {},                      // version -> { arch: sha }
+  publicBase: '',                    // hub's own reachable base URL (set by bootstrap), for self-hosted updates
 };
 
 function loadState() {
@@ -236,6 +237,13 @@ function commandFor(h) {
   if (ov && ov.version === target) {
     url = ov.url || '';
     sha = ov.sha256 || '';
+  } else if (update.publicBase) {
+    // Self-hosted update: agent downloads from this hub's /dl/ (no GitHub needed).
+    const ext = host.platform === 'windows' ? '.exe' : '';
+    const fname = 'probe-' + (host.platform === 'windows' ? 'windows' : 'linux') + '-' + arch + ext;
+    url = update.publicBase.replace(/\/$/, '') + '/dl/' + target + '/' + fname;
+    const sums = update.shaCache[target];
+    if (sums) sha = sums[fname] || '';
   } else if (repo.includes('releases/download')) {
     const ext = host.platform === 'windows' ? '.exe' : '';
     url = repo.replace(/\/$/, '') + '/' + target + '/probe-' + (host.platform === 'windows' ? 'windows' : 'linux') + '-' + arch + ext;
@@ -348,10 +356,13 @@ function handleApi(req, res, u) {
     const fwdProto = req.headers['x-forwarded-proto'];
     const proto = fwdProto ? fwdProto.split(',')[0] : 'http';
     const hubBase = proto + '://' + hostHdr;
+    // Remember this reachable base so remote updates can be served by this hub
+    // (agents may not be able to reach GitHub).
+    if (hubBase && update.publicBase !== hubBase) { update.publicBase = hubBase; saveState(); }
     // Download strategy: by default serve everything from THIS hub (/dl/) so
     // agents never need to reach GitHub. Pass ?source=github to use releases.
     const source = (u.searchParams.get('source') || 'hub').toLowerCase();
-    const ver = (update.version || 'v1.2.4');
+    const ver = (update.version || 'v1.2.5');
     const version = (u.searchParams.get('version') || ver).trim();
     const token = TOKEN || '';
     const tokenB64 = token ? Buffer.from(token, 'utf8').toString('base64') : '';
@@ -396,7 +407,7 @@ function handleApi(req, res, u) {
     return readBody(req, body => {
       let cfg;
       try { cfg = JSON.parse(body); } catch (_) { return json(res, 400, { error: 'bad json' }); }
-      for (const k of ['version', 'urlTemplate', 'sumsTemplate', 'armed', 'perArch']) {
+      for (const k of ['version', 'urlTemplate', 'sumsTemplate', 'armed', 'perArch', 'publicBase']) {
         if (k in cfg) update[k] = cfg[k];
       }
       saveState(true);
@@ -522,7 +533,7 @@ code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
   </div>
   <div id="i-info" class="hint" style="margin-top:12px"></div>
   <div class="hint" style="margin-top:10px">
-   <b>前提条件：</b>GitHub Release <code>v1.2.4</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
+   <b>前提条件：</b>GitHub Release <code>v1.2.5</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
   </div>
  </div>
 </div>
@@ -788,7 +799,12 @@ const server = http.createServer((req, res) => {
   // Self-hosted download source: serve installers + binaries so agents never
   // need to reach GitHub. Whitelist filenames to prevent path traversal.
   if (u.pathname.startsWith('/dl/')) {
-    const name = u.pathname.slice(4);
+    // Optional version segment is ignored: /dl/v1.2.5/probe-linux-amd64
+    // resolves to the current dist file, enabling self-hosted remote updates.
+    let name = u.pathname.slice(4).replace(/^\//, '');
+    const vm = name.match(/^v?[\d.]+\/(.+)$/);
+    if (vm) name = vm[1];
+    name = name.replace(/^\//, '');
     const allowed = /^(install\.sh|install\.ps1|SHA256SUMS|probe-(linux|windows)-[a-z0-9]+(\.exe)?)$/.test(name);
     if (!allowed) { res.writeHead(404); return res.end('not found'); }
     const dlDir = env.TP_DL_DIR || path.join(__dirname, 'dist');
