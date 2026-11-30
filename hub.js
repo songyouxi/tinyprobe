@@ -121,6 +121,7 @@ function flagOf(code) {
   if (!code || code.length !== 2) return '';
   return String.fromCodePoint(...code.toUpperCase().split('').map(c => 0x1F1E6 + c.charCodeAt(0) - 65));
 }
+function verKey(v){const m=String(v||'').match(/v?(\d+)\.(\d+)\.(\d+)/);return m?(+m[1]*1000000)+(+m[2]*1000)+(+m[3]):0}
 function normalizeCountry(code, name) {
   const special = { HK: '中国香港', MO: '中国澳门', TW: '中国台湾' };
   return special[code] || name || '';
@@ -248,6 +249,7 @@ function commandFor(h) {
   // Per-host one-off target takes priority (set from the console row button).
   const target = h.targetVersion || (update.armed ? update.version : '');
   if (!target) return null;
+  if (verKey(target) <= verKey(cur) && cur !== 'dev') { h.targetVersion = null; return null; } // never downgrade
   if (cur === target && cur !== 'dev') { h.targetVersion = null; return null; }
   if (h.pending && h.pending.version === target && Date.now() - h.pending.at < 60000) return null;
 
@@ -383,7 +385,7 @@ function handleApi(req, res, u) {
     // Download strategy: by default serve everything from THIS hub (/dl/) so
     // agents never need to reach GitHub. Pass ?source=github to use releases.
     const source = (u.searchParams.get('source') || 'hub').toLowerCase();
-    const ver = (update.version || 'v1.2.8');
+    const ver = (update.version || 'v1.2.9');
     const version = (u.searchParams.get('version') || ver).trim();
     const token = TOKEN || '';
     const tokenB64 = token ? Buffer.from(token, 'utf8').toString('base64') : '';
@@ -473,6 +475,8 @@ function handleApi(req, res, u) {
       if (!name || !version) return json(res, 400, { error: 'name and version required' });
       const h = hosts.get(name);
       if (!h || !h.latest) return json(res, 404, { error: 'host not found' });
+      const cur = h.latest.version || '';
+      if (verKey(version) <= verKey(cur)) return json(res, 400, { error: '只能升级到更高版本 (当前 ' + cur + ')' });
       h.targetVersion = version;
       h.pending = null;
       // best-effort: prefetch SHA256SUMS for this version from GitHub
@@ -554,7 +558,7 @@ code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
   </div>
   <div id="i-info" class="hint" style="margin-top:12px"></div>
   <div class="hint" style="margin-top:10px">
-   <b>前提条件：</b>GitHub Release <code>v1.2.8</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
+   <b>前提条件：</b>GitHub Release <code>v1.2.9</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
   </div>
  </div>
 </div>
@@ -609,7 +613,7 @@ async function load(){
     +'<div><div class="k">磁盘 '+H(d.path||'')+'</div><div class="v">'+d.percent+'% · '+human(d.used)+'/'+human(d.total)+'</div>'+bar(d.percent)+'</div>'
     +'<div><div class="k">网络</div><div class="v">↓'+human(n.rx)+'/s ↑'+human(n.tx)+'/s</div><div class="k">运行 '+Math.floor((h.uptime||0)/86400)+'天'+Math.floor((h.uptime||0)%86400/3600)+'时</div></div></div>'+spark(h.history)+'</div>'
   }).join('');
-  document.getElementById('up-body').innerHTML=s.hosts.map(h=>'<tr><td>'+hostName(h)+'</td><td>'+countryLabel(h)+'</td><td>'+H(h.arch)+'</td><td>'+H(h.version||'?')+(h.targetVersion?' <span class="badge old">→'+H(h.targetVersion)+'</span>':'')+'</td><td><select id="tv-'+H(h.name)+'" style="background:var(--input-bg);color:var(--input-fg);border:1px solid var(--bd);border-radius:5px;padding:5px;font:12px monospace;max-width:130px">'+releaseOptions(h.version)+'</select></td><td><button class="btn ghost" onclick="updateHost(\\''+encodeURIComponent(h.name)+'\\')">更新</button></td></tr>').join('');
+  document.getElementById('up-body').innerHTML=s.hosts.map(h=>'<tr><td>'+hostName(h)+'</td><td>'+countryLabel(h)+'</td><td>'+H(h.arch)+'</td><td>'+H(h.version||'?')+(h.targetVersion?' <span class="badge old">→'+H(h.targetVersion)+'</span>':'')+'</td><td><select id="tv-'+H(h.name)+'" onchange="hostSel['+H(h.name)+']=this.value" style="background:var(--input-bg);color:var(--input-fg);border:1px solid var(--bd);border-radius:5px;padding:5px;font:12px monospace;max-width:130px">'+releaseOptions(h.name,h.version)+'</select></td><td><button class="btn ghost" onclick="updateHost(\\''+encodeURIComponent(h.name)+'\\')">更新</button></td></tr>').join('');
  }catch(e){document.getElementById('meta').textContent='连接失败: '+e.message}
 }
 async function forceUpdate(name){try{const r=await fetch('/api/update/force',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},cfgHeaders()),body:JSON.stringify({name:decodeURIComponent(name)})});const j=await r.json();toast(j.ok?'已排队: '+decodeURIComponent(name):(j.error||'失败'))}catch(e){toast('失败: '+e.message)}}
@@ -639,7 +643,15 @@ document.getElementById('btn-copy').onclick=async()=>{
  }
 };
 let releaseTags=[];
-function releaseOptions(cur){const opts=releaseTags.map(v=>'<option value="'+H(v)+'"'+(v===cur?' selected':'')+'>'+H(v)+'</option>');return opts.join('')||'<option value="'+H(cur||'')+'">'+H(cur||'-')+'</option>'}
+const hostSel={}; // remember per-host dropdown choice across 2s re-renders
+function verKey(v){const m=String(v||'').match(/v?(\d+)\.(\d+)\.(\d+)/);return m?(+m[1]*1000000)+(+m[2]*1000)+(+m[3]):0}
+function isUpgrade(cur,target){return verKey(target)>verKey(cur)}
+function releaseOptions(name,cur){
+ const chosen=hostSel[name]||'';
+ const ups=releaseTags.filter(v=>isUpgrade(cur,v));
+ const opts=ups.map(v=>'<option value="'+H(v)+'"'+(v===chosen?' selected':'')+'>'+H(v)+'</option>').join('');
+ return opts||'<option value="">无更高版本</option>';
+}
 async function loadReleases(force){
  try{const r=await fetch('/api/releases'+(force?'?refresh=1':''));const j=await r.json();releaseTags=(j.releases||[]).map(x=>x.tag).filter(Boolean);
   const sel=document.getElementById('c-version');const cfg=await(await fetch('/api/update/config',{headers:cfgHeaders()})).json().catch(()=>({}));
@@ -841,7 +853,7 @@ const server = http.createServer((req, res) => {
   // Self-hosted download source: serve installers + binaries so agents never
   // need to reach GitHub. Whitelist filenames to prevent path traversal.
   if (u.pathname.startsWith('/dl/')) {
-    // Optional version segment is ignored: /dl/v1.2.8/probe-linux-amd64
+    // Optional version segment is ignored: /dl/v1.2.9/probe-linux-amd64
     // resolves to the current dist file, enabling self-hosted remote updates.
     let name = u.pathname.slice(4).replace(/^\//, '');
     const vm = name.match(/^v?[\d.]+\/(.+)$/);
