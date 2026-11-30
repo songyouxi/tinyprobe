@@ -383,7 +383,7 @@ function handleApi(req, res, u) {
     // Download strategy: by default serve everything from THIS hub (/dl/) so
     // agents never need to reach GitHub. Pass ?source=github to use releases.
     const source = (u.searchParams.get('source') || 'hub').toLowerCase();
-    const ver = (update.version || 'v1.2.6');
+    const ver = (update.version || 'v1.2.7');
     const version = (u.searchParams.get('version') || ver).trim();
     const token = TOKEN || '';
     const tokenB64 = token ? Buffer.from(token, 'utf8').toString('base64') : '';
@@ -554,7 +554,7 @@ code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
   </div>
   <div id="i-info" class="hint" style="margin-top:12px"></div>
   <div class="hint" style="margin-top:10px">
-   <b>前提条件：</b>GitHub Release <code>v1.2.6</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
+   <b>前提条件：</b>GitHub Release <code>v1.2.7</code> 已发布（含 15 个架构二进制 + SHA256SUMS）。若还没发，先按 README 建 Release，否则脚本会下载 404。
   </div>
  </div>
 </div>
@@ -575,6 +575,7 @@ code{background:#21262d;padding:1px 5px;border-radius:4px;font-size:12px}
  <div class="panel" style="margin-top:14px">
   <h3 style="margin-top:0">按主机单独更新</h3>
   <div class="hint">每台主机可独立选择目标版本，互不影响；点「更新」后该主机下次上报即收到指令（无需开启全局 armed）。</div>
+  <div class="field" style="margin-top:10px;max-width:420px"><label>管理令牌（与全局共用，填一次即可）</label><input type="password" id="h-admin" placeholder="输入管理令牌" oninput="syncAdmin(this.value)"></div>
   <table style="margin-top:10px"><thead><tr><th>主机(IP)</th><th>国家</th><th>架构</th><th>当前版本</th><th>目标版本</th><th>操作</th></tr></thead><tbody id="up-body"></tbody></table>
  </div>
 </div>
@@ -589,7 +590,9 @@ function bar(v){const c=v>=85?'crit':v>=65?'warn':'';return '<div class="bar '+c
 function human(b){if(b==null)return '-';const u=['B','K','M','G','T'];let i=0;while(b>=1024&&i<u.length-1){b/=1024;i++}return b.toFixed(i?1:0)+u[i]}
 function spark(h){if(!h||!h.length)return '';const w=100,hh=46,n=h.length;const mk=k=>h.map((p,i)=>(i/(n-1||1)*w).toFixed(1)+','+(hh-(p[k]||0)/100*hh).toFixed(1)).join(' ');return '<svg viewBox="0 0 '+w+' '+hh+'" preserveAspectRatio="none"><polyline class="cpu" points="'+mk('cpu')+'"/><polyline class="mem" points="'+mk('m')+'"/></svg>'}
 let adminToken=sessionStorage.getItem('tp-admin')||'';
-function cfgHeaders(){return adminToken?{'X-Admin-Token':adminToken}:{}}
+function syncAdmin(v){v=(v||'').trim();adminToken=v;if(v)sessionStorage.setItem('tp-admin',v);else sessionStorage.removeItem('tp-admin');
+ for(const id of ['c-admin','h-admin']){const el=document.getElementById(id);if(el&&el.value!==v)el.value=v}}
+function cfgHeaders(){const a=document.getElementById('c-admin'),b=document.getElementById('h-admin');const v=(a&&a.value.trim())||(b&&b.value.trim())||adminToken;if(v&&v!==adminToken)syncAdmin(v);return v?{'X-Admin-Token':v}:{}}
 async function load(){
  try{
   const s=await(await fetch('/api/data',{cache:'no-store'})).json();
@@ -660,6 +663,7 @@ async function updateHost(name){
 function applyTheme(t){document.documentElement.setAttribute('data-theme',t);const b=document.getElementById('themeBtn');if(b)b.textContent=t==='light'?'☀️ 亮色':'🌙 暗色'}
 function toggleTheme(){const cur=document.documentElement.getAttribute('data-theme')||'dark';const next=cur==='light'?'dark':'light';localStorage.setItem('tp-theme',next);applyTheme(next)}
 applyTheme(localStorage.getItem('tp-theme')||'dark');
+if(adminToken){const a=document.getElementById('c-admin'),b=document.getElementById('h-admin');if(a)a.value=adminToken;if(b)b.value=adminToken}
 load();setInterval(load,2000);
 </script></body></html>`;
 
@@ -837,7 +841,7 @@ const server = http.createServer((req, res) => {
   // Self-hosted download source: serve installers + binaries so agents never
   // need to reach GitHub. Whitelist filenames to prevent path traversal.
   if (u.pathname.startsWith('/dl/')) {
-    // Optional version segment is ignored: /dl/v1.2.6/probe-linux-amd64
+    // Optional version segment is ignored: /dl/v1.2.7/probe-linux-amd64
     // resolves to the current dist file, enabling self-hosted remote updates.
     let name = u.pathname.slice(4).replace(/^\//, '');
     const vm = name.match(/^v?[\d.]+\/(.+)$/);
