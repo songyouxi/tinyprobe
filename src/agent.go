@@ -1,7 +1,7 @@
 // tinyprobe agent — standard library only, statically compiled, self-updating.
 // Cross-platform: Linux (/proc) + Windows (Win32 via syscall.NewLazyDLL).
-// Build Linux:   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=v2.2.0" -o probe-linux-amd64 agent.go
-// Build Windows: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=v2.2.0" -o probe-windows-amd64.exe agent.go
+// Build Linux:   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=v2.3.0" -o probe-linux-amd64 agent.go
+// Build Windows: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=v2.3.0" -o probe-windows-amd64.exe agent.go
 package main
 
 import (
@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-// Version is injected at build time via -ldflags "-X main.Version=v2.2.0".
+// Version is injected at build time via -ldflags "-X main.Version=v2.3.0".
 var Version = "dev"
 
 // ServiceName (Linux systemd unit / Windows scheduled task name) for self-update restart.
@@ -34,6 +34,7 @@ type Payload struct {
 	Host     string    `json:"host"`
 	Platform string    `json:"platform"`
 	Arch     string    `json:"arch"`
+	Distro   string    `json:"distro"` // Linux distribution ID from /etc/os-release (empty on non-Linux)
 	Version  string    `json:"version"`
 	Go       string    `json:"go"`
 	Time     int64     `json:"time"`
@@ -343,7 +344,7 @@ func main() {
 		lastAt = now
 
 		p := Payload{
-			Name: *name, Host: host, Platform: runtime.GOOS, Arch: runtime.GOARCH,
+			Name: *name, Host: host, Platform: runtime.GOOS, Arch: runtime.GOARCH, Distro: readDistro(),
 			Version: Version, Go: runtime.Version(), Time: now.UnixMilli(),
 			Uptime: readUptime(), CPU: cpu, CPUs: runtime.NumCPU(),
 			Load: readLoad(), Mem: readMem(), Disk: readDisk(*diskPath), Net: netRate,
