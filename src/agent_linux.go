@@ -132,6 +132,29 @@ func platformLoad() []float64 {
 
 func defaultDiskPath() string { return "/" }
 
+// readDistro returns the Linux distribution ID from /etc/os-release
+// (e.g. "ubuntu", "centos", "rocky"). The console uses it to render a
+// per-distro colored badge. Returns "" when the file is missing/unreadable.
+// PRETTY_NAME is intentionally not returned: the badge title uses the ID.
+func readDistro() string {
+	b, err := os.ReadFile("/etc/os-release")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "ID=") {
+			continue // VERSION_ID= / ID_LIKE= do not start with "ID="
+		}
+		v := strings.TrimSpace(strings.TrimPrefix(line, "ID="))
+		if len(v) >= 2 && ((v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'')) {
+			v = v[1 : len(v)-1]
+		}
+		return v
+	}
+	return ""
+}
+
 func syscallExec(exe string) error { return syscall.Exec(exe, os.Args, os.Environ()) }
 func execCommand(name string, args ...string) *exec.Cmd { return exec.Command(name, args...) }
 func writeSwapBat(exe, newExe string) {} // no-op on Linux; rename handles it
