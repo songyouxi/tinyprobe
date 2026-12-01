@@ -1,7 +1,7 @@
 # tinyprobe Windows 一键安装 / 自注册 / 自启动脚本
 # 用法（PowerShell 管理员）:
 #   $env:HUB="http://控制端IP:47821"; $env:NAME="web-01"; $env:TOKEN="secret";
-#   $env:REPO="https://github.com/songyouxi/tinyprobe/releases/download"; $env:VERSION="v2.1.0";
+#   $env:REPO="https://github.com/songyouxi/tinyprobe/releases/download"; $env:VERSION="v2.2.0";
 #   iwr https://raw.githubusercontent.com/songyouxi/tinyprobe/main/install.ps1 | iex
 #
 # 一行版（irm | iex）：
@@ -9,14 +9,14 @@
 $ErrorActionPreference = 'Stop'
 
 $HUB      = if ($env:HUB)     { $env:HUB }     else { 'http://127.0.0.1:47821' }
-$NAME     = if ($env:NAME)    { $env:NAME }    else { $env:COMPUTERNAME }
+$NAME     = if ($env:NAME)    { $env:NAME }    else { '' }
 $TOKEN_B64= if ($env:TOKEN_B64){ $env:TOKEN_B64 } else { '' }
 $TOKEN    = if ($env:TOKEN)   { $env:TOKEN }   else { '' }
 if (-not $TOKEN -and $TOKEN_B64) {
   $TOKEN = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($TOKEN_B64))
 }
 $REPO     = if ($env:REPO)    { $env:REPO }    else { 'https://github.com/songyouxi/tinyprobe/releases/download' }
-$VERSION  = if ($env:VERSION) { $env:VERSION } else { 'v2.1.0' }
+$VERSION  = if ($env:VERSION) { $env:VERSION } else { 'v2.2.0' }
 $SERVICE  = if ($env:SERVICE) { $env:SERVICE } else { 'CoreDiagNode' }
 $INTERVAL = if ($env:INTERVAL){ $env:INTERVAL }else { '2' }
 # 隐蔽：ProgramData 下点号目录 + 随机后缀，二进制伪装为 .kworker.exe
@@ -83,7 +83,9 @@ $BIN = Join-Path $INSTDIR $BINNAME
 Copy-Item -Force $tmp $BIN
 # root-only 风格 env 文件：token 不出现在计划任务参数里
 $ENVFILE = Join-Path $INSTDIR $ENVNAME
-$lines = @("# tinyprobe private env","TP_HUB=$HUB","TP_NAME=$NAME","TP_TOKEN=$TOKEN","TP_SERVICE=$SERVICE","TP_INTERVAL=$INTERVAL")
+$lines = @("# tinyprobe private env","TP_HUB=$HUB")
+if ($NAME) { $lines += "TP_NAME=$NAME" }
+$lines += @("TP_TOKEN=$TOKEN","TP_SERVICE=$SERVICE","TP_INTERVAL=$INTERVAL")
 [System.IO.File]::WriteAllLines($ENVFILE, $lines)
 Write-Host "== 已安装: $BIN"
 
@@ -104,4 +106,4 @@ Write-Host "== 计划任务已注册并启动: $taskName"
 
 Start-Sleep -Seconds 2
 Get-ScheduledTaskInfo -TaskName $taskName | Select-Object TaskName,LastRunTime,LastTaskResult | Format-List
-Write-Host "== 完成。节点=$NAME 中心=$HUB 架构=$ARCH"
+if ($NAME) { Write-Host "== 完成。节点=$NAME 中心=$HUB 架构=$ARCH" } else { Write-Host "== 完成。节点=自动(来源IP) 中心=$HUB 架构=$ARCH" }
