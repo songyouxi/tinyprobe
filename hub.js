@@ -401,7 +401,7 @@ function snapshot() {
     const l = h.latest;
     list.push({
       name, online: now - l.time < 15000, time: l.time,
-      host: l.host, ip: l.ip || '', geo: geoCache[l.ip] || null, version: l.version || '', targetVersion: h.targetVersion || '', arch: l.arch, platform: l.platform,
+      host: l.host, ip: l.ip || '', geo: geoCache[l.ip] || null, version: l.version || '', targetVersion: h.targetVersion || '', arch: l.arch, platform: l.platform, distro: l.distro || '',
       cpu: l.cpu, mem: l.mem, disk: l.disk, net: l.net, cpus: l.cpus,
       load: l.load, uptime: l.uptime,
       history: h.history.map(x => ({ t: x.time, cpu: x.cpu, m: x.mem && x.mem.percent })),
@@ -488,15 +488,15 @@ function handleApi(req, res, u) {
     const fwdProto = req.headers['x-forwarded-proto'];
     const proto = fwdProto ? fwdProto.split(',')[0] : 'http';
     const hubBase = proto + '://' + hostHdr;
-    // Remember this reachable base so remote updates can be served by this hub
-    // (agents may not be able to reach GitHub). Skip the console's token-only
-    // probe (name=__ui__): its Host is often 127.0.0.1, which would overwrite a
-    // good public base with a loopback address agents cannot reach.
-    if (hubBase && requestedName !== '__ui__' && update.publicBase !== hubBase) { update.publicBase = hubBase; saveState(); }
+    // Only initialise publicBase when it is still empty. A previous version
+    // overwrote it on EVERY bootstrap from the request Host, which let any
+    // caller reset an operator-configured reachable base (e.g. the public
+    // IP:port) back to an unreachable domain. Never clobber an existing value.
+    if (!update.publicBase && hubBase) { update.publicBase = hubBase; saveState(); }
     // Download strategy: by default serve everything from THIS hub (/dl/) so
     // agents never need to reach GitHub. Pass ?source=github to use releases.
     const source = (u.searchParams.get('source') || 'hub').toLowerCase();
-    const ver = (update.version || 'v2.2.0');
+    const ver = (update.version || 'v2.3.0');
     const version = (u.searchParams.get('version') || ver).trim();
     const token = TOKEN || '';
     const tokenB64 = token ? Buffer.from(token, 'utf8').toString('base64') : '';
@@ -941,6 +941,7 @@ code{background:rgba(0,0,0,.06);padding:1px 6px;border-radius:5px;font-size:12px
 .iconbtn{background:var(--card);border:1px solid var(--line2);color:var(--t1);border-radius:999px;padding:6px 14px;cursor:pointer;font-size:12px}
 .copyip{padding:3px 10px;font-size:11px;opacity:.75}.copyip:hover{opacity:1;color:var(--accent)}
 .osico{font-size:15px;vertical-align:-1px;margin-right:2px}
+.distro{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:5px;color:#fff;font-size:11px;font-weight:700;vertical-align:-3px;margin-right:5px}
 .nav .tab{padding:6px 15px;cursor:pointer;color:var(--t2);border-radius:999px;font-size:13px;font-weight:500;white-space:nowrap}
 .nav .tab.active{background:var(--card);color:var(--t1);font-weight:600;box-shadow:var(--shadow)}
 </style></head><body>
@@ -985,7 +986,7 @@ code{background:rgba(0,0,0,.06);padding:1px 6px;border-radius:5px;font-size:12px
   <input type="hidden" id="ed-old">
   <div class="field"><label>节点名</label><input type="text" id="ed-name" class="inp" style="width:100%"></div>
   <div class="field"><label>当前版本（只读）</label><input type="text" id="ed-version" class="inp" style="width:100%" readonly></div>
-  <div class="field"><label>目标更新版本（留空 = 不改；只能升不能降）</label><input type="text" id="ed-target" class="inp" style="width:100%" placeholder="例如 v2.2.0"></div>
+  <div class="field"><label>目标更新版本（留空 = 不改；只能升不能降）</label><input type="text" id="ed-target" class="inp" style="width:100%" placeholder="例如 v2.3.0"></div>
   <div id="ed-msg" class="hint" style="color:var(--crit);min-height:18px"></div>
   <div class="row" style="margin-top:14px;justify-content:flex-end">
    <button class="btn ghost" onclick="closeEdit()">取消</button>
@@ -1000,11 +1001,18 @@ const H=(v)=>String(v==null?'':v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;',
 function flagImg(h){const g=h.geo||{};const c=(g.code||'').toLowerCase();return /^[a-z]{2}$/.test(c)?'<img src="/dl/flags/'+c+'.png" alt="'+H(g.country||c)+'" class="flag">':'🌐';}
 function countryLabel(h){const g=h.geo||{};return flagImg(h)+' '+H(g.country||'');}
 function hostName(h){return H(h.ip||h.name);}
-// 系统图标：Linux 🐧 / Windows 🪟 / 其它 💻。放在 IP / 节点名旁。
+// 系统图标：按 Linux 发行版显示彩色徽章，Windows 🪟 / macOS 🍎 / 其它 💻。
 function osIcon(h){
  const p=String((h&&h.platform)||'').toLowerCase();
+ const d=String((h&&h.distro)||'').toLowerCase();
  if(p.indexOf('windows')>=0)return '<span class="osico" title="Windows">🪟</span>';
- if(p.indexOf('linux')>=0)return '<span class="osico" title="Linux">🐧</span>';
+ if(p.indexOf('darwin')>=0||p.indexOf('mac')>=0)return '<span class="osico" title="macOS">🍎</span>';
+ if(p.indexOf('linux')>=0){
+  const M={ubuntu:['#E95420','U'],debian:['#A80030','D'],centos:['#262577','C'],rocky:['#10A0E0','R'],almalinux:['#0E7A3C','A'],fedora:['#294172','F'],alpine:['#0D597F','A'],arch:['#1796D6','A'],opensuse:['#73BA25','S'],'opensuse-leap':['#73BA25','S'],sles:['#73BA25','S'],rhel:['#EE0000','R'],redhat:['#EE0000','R'],linuxmint:['#4C8C2B','M'],amzn:['#FF9900','A']};
+  const m=M[d];
+  if(m){const t=d.charAt(0).toUpperCase()+d.slice(1);return '<span class="distro" style="background:'+m[0]+'" title="'+H(t)+'">'+m[1]+'</span>'}
+  return '<span class="osico" title="Linux">🐧</span>';
+ }
  return '<span class="osico" title="未知系统">💻</span>';
 }
 // 点击复制 IP：优先 navigator.clipboard，fallback 用隐藏 textarea + execCommand。
@@ -1203,6 +1211,7 @@ body{height:100vh;overflow:hidden;display:flex;flex-direction:column}
 .rk .n{width:18px;color:var(--t3);text-align:center}.rk .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--t1)}
 .rk .mini{width:70px;height:6px;background:rgba(0,0,0,.08);border-radius:3px;overflow:hidden}.rk .mini i{display:block;height:100%}.rk .v{width:40px;text-align:right;font-variant-numeric:tabular-nums;color:var(--accent)}
 .flag{width:17px;height:12px;object-fit:cover;vertical-align:-2px;border-radius:2px;margin-right:4px;box-shadow:0 0 0 1px rgba(0,0,0,.1)}
+.distro{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:5px;color:#fff;font-size:11px;font-weight:700;vertical-align:-3px;margin-right:5px}
 .archbar{display:flex;flex-wrap:wrap;gap:7px}.ach{font-size:11px;padding:4px 10px;border:1px solid var(--line2);border-radius:999px;color:var(--t2)}.ach b{color:var(--accent);margin-left:5px}
 .theme-btn{cursor:pointer}
 </style></head><body>
@@ -1243,7 +1252,7 @@ const flagImg=h=>{const g=h.geo||h||{};const c=(g.code||'').toLowerCase();return
 const countryLabel=g=>flagImg(g)+' '+H((g&&g.country)||'');
 const hostName=h=>H(h.ip||h.name);
 const geoFlag=h=>{const base=H(h.ip||h.name);return flagImg(h)+' '+osIcon(h)+' '+base;};
-function osIcon(h){const p=String((h&&h.platform)||'').toLowerCase();return p.indexOf('windows')>=0?'🪟':p.indexOf('linux')>=0?'🐧':'💻';}
+function osIcon(h){const p=String((h&&h.platform)||'').toLowerCase(),d=String((h&&h.distro)||'').toLowerCase();if(p.indexOf('windows')>=0)return '🪟';if(p.indexOf('darwin')>=0||p.indexOf('mac')>=0)return '🍎';if(p.indexOf('linux')>=0){const M={ubuntu:['#E95420','U'],debian:['#A80030','D'],centos:['#262577','C'],rocky:['#10A0E0','R'],almalinux:['#0E7A3C','A'],fedora:['#294172','F'],alpine:['#0D597F','A'],arch:['#1796D6','A'],opensuse:['#73BA25','S'],'opensuse-leap':['#73BA25','S'],sles:['#73BA25','S'],rhel:['#EE0000','R'],redhat:['#EE0000','R'],linuxmint:['#4C8C2B','M'],amzn:['#FF9900','A']},m=M[d];if(m)return '<span class="distro" style="background:'+m[0]+'" title="'+H(d.charAt(0).toUpperCase()+d.slice(1))+'">'+m[1]+'</span>';return '🐧'}return '💻';}
 const human=b=>{if(b==null)return '-';const u=['B','K','M','G','T'];let i=0;while(b>=1024&&i<u.length-1){b/=1024;i++}return b.toFixed(i?1:0)+u[i]};
 const cls=v=>v>=85?'#ff4d5e':v>=65?'#ffb020':'#00e59a';
 function tickClock(){const d=new Date();document.getElementById('clock').textContent=d.toLocaleTimeString('zh-CN',{hour12:false});document.getElementById('date').textContent=d.toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',weekday:'long'})}
@@ -1329,7 +1338,7 @@ const server = http.createServer((req, res) => {
   // Self-hosted download source: serve installers + binaries so agents never
   // need to reach GitHub. Whitelist filenames to prevent path traversal.
   if (u.pathname.startsWith('/dl/')) {
-    // Optional version segment is ignored: /dl/v2.2.0/probe-linux-amd64
+    // Optional version segment is ignored: /dl/v2.3.0/probe-linux-amd64
     // resolves to the current dist file, enabling self-hosted remote updates.
     let name = u.pathname.slice(4).replace(/^\//, '');
     const vm = name.match(/^v?[\d.]+\/(.+)$/);
