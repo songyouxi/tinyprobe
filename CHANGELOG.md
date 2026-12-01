@@ -2,6 +2,16 @@
 
 本项目版本号遵循语义化版本（SemVer）。每条记录列出该版本的新增、变更与修复。
 
+## v2.3.0
+
+发布日期：2026-12-02
+
+### 新增
+- **具体 Linux 发行版图标**：agent 读取 `/etc/os-release` 的 `ID` 通过 `distro` 字段上报（Windows 返回空）；控制台主机卡片与大屏按发行版显示彩色圆角徽章——Ubuntu `#E95420`「U」、Debian `#A80030`「D」、CentOS `#262577`「C」、Rocky `#10A0E0`「R」、AlmaLinux `#0E7A3C`「A」、Fedora `#294172`「F」、Alpine `#0D597F`「A」、Arch `#1796D6`「A」、openSUSE/SLES `#73BA25`「S」、RHEL/RedHat `#EE0000`「R」、Linux Mint `#4C8C2B`「M」、Amazon Linux `#FF9900`「A」；其它 Linux 回退 🐧，Windows 🪟、macOS 🍎、其它 💻。徽章内嵌 HTML/CSS，无外部图片/CDN 依赖。
+
+### 修复
+- **publicBase 被任意 bootstrap 覆盖**：旧逻辑下任何 `/api/bootstrap`（name 非 `__ui__`）都会用请求 Host 覆盖已配置的 `publicBase`，把运维手动修正的 `http://202.81.235.104:47821` 冲成不可达域名根，导致后续远程更新下发错误地址。现仅在 `publicBase` 为空时用 hubBase 初始化，已配置值不再被 bootstrap 改写。
+
 ## v2.2.0
 
 发布日期：2026-12-01
