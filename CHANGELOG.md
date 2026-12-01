@@ -2,6 +2,23 @@
 
 本项目版本号遵循语义化版本（SemVer）。每条记录列出该版本的新增、变更与修复。
 
+## v2.2.0
+
+发布日期：2026-12-01
+
+### 新增
+- **一键接入免填节点名**：「接入」标签的 NAME 留空时，生成的安装命令不再写入 NAME/TP_NAME，agent 上报空名，hub 用来源 IP（`d.ip`）自动作为节点名；已有固定 name 的 agent 完全不受影响。Linux `install.sh` / Windows `install.ps1` 在 NAME 为空时不再写死 `TP_NAME`。
+- **系统图标**：主机卡片节点名旁、大屏 TOP 榜/告警按 `platform` 显示 🐧(Linux) / 🪟(Windows) / 💻(其它)。
+- **IP 一键复制**：主机卡片 IP 旁新增复制按钮，`navigator.clipboard` 优先、`document.execCommand` 兜底，复制后 toast「IP 已复制」。
+- **编辑模式**：主机卡片新增「编辑」按钮，内联弹层可改节点名、指定目标更新版本、进入删除入口。
+- **`POST /api/host/rename`**：admin token 校验，改名时移动 hosts Map 的 key 并保留 history/pending/targetVersion；维护「旧名→新名」别名与「IP→名」映射，agent 用旧名或空名上报仍归到同一台，不会产生重复节点。
+
+### 修复（远程更新掉线）
+- **publicBase 被控制台 UI 探测污染**：控制台加载时调用 `/api/bootstrap?name=__ui__`，其 `Host` 常为 `127.0.0.1`，会覆盖可用的公网 `publicBase`，导致远程 agent 收到不可达的 `http://127.0.0.1:.../dl/` 下载地址而更新失败掉线。现跳过 `__ui__` 探测对 publicBase 的改写。
+- **自托管 SHA256 来源错误**：走自身 `/dl/` 更新时，SHA 原先取自 GitHub 的 SHA256SUMS，与实际下发字节可能不一致导致校验失败、agent 拒绝替换。现优先使用 hub 本地 `dist/SHA256SUMS`（`localSums`），保证指令 hash 与下发字节一致。
+- **单机更新一次失败即永久放弃**：`commandFor` 原在下发指令时就清空 `targetVersion`，一旦 SHA 不匹配/重启失败便不再重试。现改为仅在实际升级成功或达到有界重试上限（12 次，间隔 ≥90s）后才清除，失败可自动恢复。
+- 全局 armed 更新同样补齐 90s 退避，避免频繁下发打断 agent。
+
 ## v2.1.0
 
 发布日期：2026-12-01
