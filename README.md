@@ -8,7 +8,9 @@
 
 仓库：<https://github.com/songyouxi/tinyprobe>（MIT）。界面设计参考 [mdldm-maitian](https://github.com/CzzzzzzJ/mdldm-maitian) 的 Apple 风格浅色大屏。
 
-> 本文档按 **v2.2.0 稳定态** 编写，描述已发布、实测存在的能力。v2.2.0 在本地完成代码与验证，尚未部署/推送 GitHub（部署与同步由下一阶段执行）。
+> 本文档按 **v2.3.0 稳定态** 编写，描述已发布、实测存在的能力。v2.3.0 已完成本地验证、部署到线上中控、同步 GitHub 并发布 Release（assets=16）。
+
+> v2.3.0 新增：按 Linux 发行版显示彩色徽章图标；修复 `publicBase` 被任意 bootstrap 覆盖的隐患。详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 
@@ -186,7 +188,7 @@ journalctl -u systemd-corediag-node        # 查看日志（如未置 null）
 - 中控：`202.81.235.104:47821`（域名 `vps.ove520.cc.cd`）。
 - 注册 7 台 agent，其中 **2 台在线**（在线数随时波动，不作为常态承诺）。
 - 部分远程 agent 因各自服务器网络离线；从控制端无法修复远程服务器网络。
-- 线上中控部署版本以实际运维为准；本地 v2.2.0 尚未部署；agent 线上实际存在 v2.0.0 与 v1.2.7 混合版本。
+- 线上中控部署版本：**v2.3.0**（202.81.235.104:47821）；agent 线上版本随 armed 自更新收敛到 v2.3.0。
 
 ---
 
@@ -224,7 +226,7 @@ $env:GO111MODULE = "off"
 $env:CGO_ENABLED = "0"
 $env:GOOS = "linux"
 $env:GOARCH = "amd64"   # 依次替换为各架构
-& $GO build -trimpath -ldflags="-s -w -X main.Version=v2.2.0" -o dist/probe-linux-amd64 ./src
+& $GO build -trimpath -ldflags="-s -w -X main.Version=v2.3.0" -o dist/probe-linux-amd64 ./src
 ```
 
 Linux 12 架构：`amd64 arm64 386 arm mips mipsle mips64 mips64le ppc64le s390x riscv64 loong64`；Windows 3 架构：`amd64 386 arm64`（`GOOS=windows`，输出 `.exe`）。全部构建完成后生成校验和：
@@ -237,31 +239,28 @@ sha256sum dist/probe-* > dist/SHA256SUMS
 
 ## 九、自检状态
 
-- 当前版本：**v2.2.0**（本地代码 + 15 架构二进制已就绪，尚未部署/推送 GitHub）。
+- 当前版本：**v2.3.0**（已部署线上中控、已同步 GitHub、已发布 Release assets=16）。
 - 15/15 架构编译通过：Linux 12（ELF 有效）+ Windows 3（PE 有效），全部 `CGO_ENABLED=0` 静态链接。
-- 版本号注入已验证（二进制内含 `v2.2.0`），`dist/SHA256SUMS` 已按新二进制刷新（无 BOM，15 条）。
+- 版本号注入已验证（二进制内含 `v2.3.0`），`dist/SHA256SUMS` 已按新二进制刷新（无 BOM，15 条）。
 - 端到端测试通过：IP 记录、删除防复活、只升不降、单主机真实升级、bootstrap 命令生成、告警国旗显示。
-- v2.2.0 本地验证通过：`node --check hub.js`、控制台/大屏 inline JS 语法检查、真实 Chrome `--dump-dom`（JS 执行、KPI 非 0、系统图标/复制/编辑元素命中）、`_verify_update.js` 三项更新 bug 修复验证全绿。
+- v2.3.0 本地验证通过：`node --check hub.js`、控制台/大屏 inline JS 语法检查、真实 Chrome `--dump-dom`（发行版彩色徽章渲染、背景色 #E95420）、假 agent 上报 `distro=ubuntu` 后 `/api/data` 透传、bootstrap 不再覆盖已配置 `publicBase`。
 
 ---
 
 ## 十、已知限制
 
-- **GitHub Release 资产未上传**：历史 tag + 说明存在，但 assets=0。二进制目前从 `raw.githubusercontent.com/main/dist` 或中控 `/dl/` 获取；v2.2.0 尚未打 tag/发布。
-- **工作流无法自动发 Release**：`.github/workflows/build-release.yml` 因 token 无 workflow scope 无法上传 GitHub，Release 需手动创建 / 手动上传资产。
+- **Release 资产已上传**：v2.3.0 Release assets=16（15 probe-* + SHA256SUMS）；二进制可从 Release、中控 `/dl/` 或 `raw.githubusercontent.com/main/dist` 获取。
+- **工作流无法自动发 Release**：`.github/workflows/build-release.yml` 因 token 无 workflow scope 无法上传 GitHub，Release 由手动创建 / 手动上传资产。
 - **远程 agent 离线**：部分远程 agent 因各自服务器网络问题离线，从控制端无法修复其网络。
 - **亮色默认**：自 v2.0.0 起界面默认亮色（可切暗色）。
 
 ---
 
-## 十一、v2.2.0 变更（本地已完成，待部署/同步）
+## 十一、v2.3.0 变更
 
-以下功能已在本地完成代码与验证，**尚未部署到线上中控、尚未推送 GitHub**（由下一阶段执行）：
+- ✅ 按 Linux 发行版显示彩色徽章（Ubuntu/Debian/CentOS/Rocky/AlmaLinux/Fedora/Alpine/Arch/openSUSE/SLES/RHEL/Linux Mint/Amazon Linux），其它 Linux 🐧 / Windows 🪟 / macOS 🍎 / 其它 💻。
+- ✅ agent 通过 `/etc/os-release` 读取 `ID` 并上报 `distro` 字段（Windows 空实现）。
+- ✅ 修复 `publicBase` 被任意 bootstrap 请求 Host 覆盖的隐患：仅在为空时初始化。
+- ✅ 已部署线上中控、已同步 GitHub、已发布 Release（assets=16）、已开 armed 推动存量 agent 自更新。
 
-- ✅ 接入名不填时默认使用真实 IP。
-- ✅ 每台主机显示系统图标（🐧 Linux / 🪟 Windows / 💻 其它）。
-- ✅ IP 旁增加点击复制按钮。
-- ✅ 编辑模式：改名（`/api/host/rename`）/ 指定更新版本 / 删除入口。
-- ✅ 修复「改版本后 agent 不在线」：publicBase 防污染 + 本地 SHA 校验 + 失败有界重试。
-
-详见 [CHANGELOG.md](CHANGELOG.md) 的 `v2.2.0` 条目。
+v2.2.0 及更早变更见 [CHANGELOG.md](CHANGELOG.md)。
