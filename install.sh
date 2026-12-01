@@ -6,7 +6,8 @@
 set -e
 
 HUB="${HUB:-http://127.0.0.1:47821}"
-NAME="${NAME:-$(hostname)}"
+# NAME 留空 = 不写死 TP_NAME，agent 上报空名，由 hub 用来源 IP 自动命名
+NAME="${NAME:-}"
 # 绝密：优先用 base64 编码的 TOKEN_B64（命令行不出现明文），兼容明文 TOKEN
 TOKEN_B64="${TOKEN_B64:-}"
 TOKEN="${TOKEN:-}"
@@ -83,7 +84,7 @@ TMPENV="$TMP/.conf"
 {
   echo "# tinyprobe private env"
   echo "TP_HUB=$HUB"
-  echo "TP_NAME=$NAME"
+  [ -n "$NAME" ] && echo "TP_NAME=$NAME"
   echo "TP_TOKEN=$TOKEN"
   echo "TP_SERVICE=$SERVICE"
   echo "TP_INTERVAL=$INTERVAL"
