@@ -66,6 +66,22 @@ const hosts = new Map();
 // Names explicitly deleted by the operator. Reports from these are answered
 // with a persistent uninstall command and never re-create the host record.
 const removedNames = new Set();
+// Source IP -> canonical node name. Used so an agent reporting a placeholder
+// name is keyed by its real IP (stable identity without operator typing NAME).
+const ipToName = new Map();
+// Old node name -> new node name after an operator rename. Reports that still
+// carry the old name are folded into the SAME host record (alias lookup), so a
+// rename never forks a duplicate node or loses history/pending state. This is
+// more reliable than IP alone (an agent may legitimately change egress IP).
+const renamedAliases = new Map();
+
+// A name the agent self-reports that carries no operator intent. Such reports
+// are re-keyed to the agent's real source IP so the node shows a meaningful,
+// stable identity without the operator having to type a NAME.
+function isPlaceholderName(n) {
+  const s = String(n || '').trim().toLowerCase();
+  return !s || s === 'my-server' || s === 'my_server' || s === '__ui__' || s === 'hostname';
+}
 
 // ---------- update config (persisted) ----------
 const defaultUpdate = {
@@ -76,6 +92,7 @@ const defaultUpdate = {
   perArch: {},                       // { "amd64": {"version":"v1.1.0","url":"...","sha256":"..."} } manual override
   shaCache: {},                      // version -> { arch: sha }
   publicBase: '',                    // hub's own reachable base URL (set by bootstrap), for self-hosted updates
+  localSums: {},                     // version -> { fname: sha } from hub's own dist/SHA256SUMS (self-hosted truth)
 };
 
 function loadState() {
@@ -88,10 +105,34 @@ function loadState() {
       }
     }
     if (s && Array.isArray(s.removed)) s.removed.forEach(n => removedNames.add(n));
+    if (s && s.ipToName) for (const [ip, name] of Object.entries(s.ipToName)) ipToName.set(ip, name);
+    if (s && s.renamedAliases) for (const [old, neu] of Object.entries(s.renamedAliases)) renamedAliases.set(old, neu);
+    // Back-compat: older state never persisted ipToName; rebuild it from each
+    // host's last known source IP so placeholder dedup keeps working after upgrade.
+    for (const [name, h] of hosts) {
+      const ip = h.latest && h.latest.ip;
+      if (ip && !ipToName.has(ip)) ipToName.set(ip, name);
+    }
   } catch (_) { /* fresh state */ }
 }
 const update = Object.assign({}, defaultUpdate);
 loadState();
+
+// Load the hub's OWN dist/SHA256SUMS. For self-hosted /dl/ updates this is the
+// authoritative hash: it matches the exact bytes the agent downloads from us,
+// unlike GitHub's SHA256SUMS which may describe a different build. /dl/ ignores
+// the version path segment and always serves the current dist, so one hash set
+// applies to every version we hand out from /dl/.
+const LOCAL_SUMS_KEY = '__local__';
+function loadLocalSums() {
+  try {
+    const dlDir = env.TP_DL_DIR || path.join(__dirname, 'dist');
+    const text = fs.readFileSync(path.join(dlDir, 'SHA256SUMS'), 'utf8');
+    const sums = parseSums(text);
+    if (Object.keys(sums).length) update.localSums[LOCAL_SUMS_KEY] = sums;
+  } catch (_) { /* no local sums yet */ }
+}
+loadLocalSums();
 
 let saveTimer = null;
 let lastStateWrite = 0;
@@ -108,6 +149,8 @@ function saveState(immediate) {
     try {
       const obj = { update, hosts: {}, removed: Array.from(removedNames) };
       for (const [k, v] of hosts) obj.hosts[k] = { latest: v.latest };
+      obj.ipToName = Object.fromEntries(ipToName);
+      obj.renamedAliases = Object.fromEntries(renamedAliases);
       fs.writeFileSync(STATE_FILE, JSON.stringify(obj));
       lastStateWrite = Date.now();
     } catch (e) { console.error('save state:', e.message); }
@@ -242,6 +285,8 @@ function fetchReleases(cb, force) {
 
 // Decide the update command for one host. Returns null or a Command object.
 // `h` is the stored host record so pending state persists across reports.
+const UPDATE_RETRY_MS = 90 * 1000; // re-issue a per-host target if agent hasn't upgraded yet
+const UPDATE_MAX_ATTEMPTS = 12;    // give up after ~18 minutes to avoid infinite loops
 function commandFor(h) {
   const host = h.latest || {};
   const arch = host.arch;
@@ -249,29 +294,36 @@ function commandFor(h) {
   // Per-host one-off target takes priority (set from the console row button).
   const target = h.targetVersion || (update.armed ? update.version : '');
   if (!target) return null;
-  if (verKey(target) <= verKey(cur) && cur !== 'dev') { h.targetVersion = null; return null; } // never downgrade
-  if (cur === target && cur !== 'dev') { h.targetVersion = null; return null; }
-  if (h.pending && h.pending.version === target && Date.now() - h.pending.at < 60000) return null;
+  if (cur === target && cur !== 'dev') { h.targetVersion = null; h.pending = null; h.updateAttempts = 0; return null; }
+  if (verKey(target) <= verKey(cur) && cur !== 'dev') { h.targetVersion = null; h.pending = null; return null; } // never downgrade
+  // Backoff between issue attempts so a slow/busy agent isn't flooded.
+  if (h.pending && h.pending.version === target && Date.now() - h.pending.at < UPDATE_RETRY_MS) return null;
+  // Per-host targets get a bounded number of attempts (download/SHA/restart can
+  // fail once and succeed later); global armed targets keep retrying but each
+  // report still respects the backoff above.
+  if (h.targetVersion && (h.updateAttempts || 0) >= UPDATE_MAX_ATTEMPTS) return null;
 
   const repo = (update.repoBase || ('https://github.com/' + GITHUB_REPO + '/releases/download')).replace(/\/$/, '');
   let url = '';
   let sha = '';
+  const ext = host.platform === 'windows' ? '.exe' : '';
+  const fname = 'probe-' + (host.platform === 'windows' ? 'windows' : 'linux') + '-' + arch + ext;
   const ov = update.perArch[arch];
   if (ov && ov.version === target) {
     url = ov.url || '';
     sha = ov.sha256 || '';
   } else if (update.publicBase) {
-    // Self-hosted update: agent downloads from this hub's /dl/ (no GitHub needed).
-    const ext = host.platform === 'windows' ? '.exe' : '';
-    const fname = 'probe-' + (host.platform === 'windows' ? 'windows' : 'linux') + '-' + arch + ext;
+    // Self-hosted update: agent downloads from this hub's /dl/. Use the sums
+    // served by THIS hub (local dist) when available, not GitHub's, so the
+    // hash always matches the bytes actually delivered.
     url = update.publicBase.replace(/\/$/, '') + '/dl/' + target + '/' + fname;
+    const sums = update.localSums && update.localSums[LOCAL_SUMS_KEY];
+    if (sums && sums[fname]) sha = sums[fname];
+    else if (update.shaCache[target] && update.shaCache[target][fname]) sha = update.shaCache[target][fname];
+  } else if (repo.includes('releases/download')) {
+    url = repo.replace(/\/$/, '') + '/' + target + '/' + fname;
     const sums = update.shaCache[target];
     if (sums) sha = sums[fname] || '';
-  } else if (repo.includes('releases/download')) {
-    const ext = host.platform === 'windows' ? '.exe' : '';
-    url = repo.replace(/\/$/, '') + '/' + target + '/probe-' + (host.platform === 'windows' ? 'windows' : 'linux') + '-' + arch + ext;
-    const sums = update.shaCache[target];
-    if (sums) sha = sums['probe-' + (host.platform === 'windows' ? 'windows' : 'linux') + '-' + arch + ext] || '';
   } else if (update.urlTemplate) {
     url = update.urlTemplate.replace('{arch}', arch).replace('{ver}', target);
     const sums = update.shaCache[target];
@@ -279,7 +331,11 @@ function commandFor(h) {
   }
   if (!url) return null;
   h.pending = { version: target, at: Date.now() };
-  if (h.targetVersion === target) h.targetVersion = null; // one-shot
+  if (h.targetVersion) h.updateAttempts = (h.updateAttempts || 0) + 1;
+  // NOTE: do NOT clear targetVersion here. Clearing it on ISSUE meant a single
+  // SHA mismatch / restart failure permanently abandoned a per-host update.
+  // It is cleared only on confirmed success (agent reports the new version) or
+  // after UPDATE_MAX_ATTEMPTS bounded retries.
   return { cmd: 'update', version: target, url, sha256: sha };
 }
 
@@ -289,16 +345,32 @@ function handleReport(req, res) {
   readBody(req, body => {
     let d;
     try { d = JSON.parse(body); } catch (_) { return json(res, 400, { error: 'bad json' }); }
-    if (!d || !d.name) return json(res, 400, { error: 'missing name' });
-    // Deleted hosts are answered with uninstall and never re-registered.
-    if (removedNames.has(d.name)) return json(res, 200, { ok: true, cmd: { cmd: 'uninstall' } });
-    d.time = Date.now();
+    if (!d) return json(res, 400, { error: 'bad json' });
     // Record the real source IP from the TCP connection (or proxy header).
     // This is the agent's actual public IP, independent of what it self-reports.
     const xff = req.headers['x-forwarded-for'];
     d.ip = (xff ? xff.split(',')[0].trim() : (req.socket.remoteAddress || ''))
       .replace(/^::ffff:/, '');
     lookupGeo(d.ip);
+
+    // Resolve the canonical node name:
+    //  1) old name after an operator rename  -> the new name (alias fold)
+    //  2) an agent with no real NAME          -> its real source IP
+    //  3) otherwise the reported name is used as-is (existing agents unaffected)
+    const reported = String(d.name).trim();
+    if (renamedAliases.has(reported)) d.name = renamedAliases.get(reported);
+    if (isPlaceholderName(d.name)) {
+      // Reuse a name already assigned to this IP when possible (stable across
+      // "my-server" -> rename flows); otherwise the IP itself becomes the name.
+      d.name = ipToName.get(d.ip) || d.ip || d.name;
+    }
+    if (!d.name) return json(res, 400, { error: 'missing name' });
+    // Keep the IP -> canonical name association current (handles egress-IP reuse).
+    if (d.ip) ipToName.set(d.ip, d.name);
+
+    // Deleted hosts are answered with uninstall and never re-registered.
+    if (removedNames.has(d.name)) return json(res, 200, { ok: true, cmd: { cmd: 'uninstall' } });
+    d.time = Date.now();
     let h = hosts.get(d.name);
     if (!h) { h = { latest: null, history: [], pending: null, uninstall: false }; hosts.set(d.name, h); }
     h.latest = d;
@@ -368,11 +440,48 @@ function handleApi(req, res, u) {
     return json(res, 200, { ok: true, deleted: name, uninstallQueued: true });
   }
 
+  // Rename a host: move its record to a new key, remember the alias so reports
+  // still carrying the old name are folded into the SAME node, and update the
+  // source-IP mapping. targetVersion/pending/history all travel with the record.
+  if (u.pathname === '/api/host/rename' && req.method === 'POST') {
+    if (!isAdmin(req)) return json(res, 403, { error: 'admin token required' });
+    return readBody(req, body => {
+      let d = {};
+      try { d = JSON.parse(body || '{}'); } catch (_) {}
+      const oldName = (d.oldName || '').trim();
+      const newName = (d.newName || '').trim();
+      if (!oldName || !newName) return json(res, 400, { error: 'oldName and newName required' });
+      if (oldName === newName) return json(res, 200, { ok: true, unchanged: true, name: newName });
+      const h = hosts.get(oldName);
+      if (!h) return json(res, 404, { error: 'host not found: ' + oldName });
+      if (hosts.has(newName)) return json(res, 400, { error: '新节点名已存在: ' + newName });
+      if (removedNames.has(newName)) return json(res, 400, { error: '新节点名已被删除过: ' + newName });
+      // Move the record (preserve history, pending, targetVersion).
+      hosts.delete(oldName);
+      hosts.set(newName, h);
+      if (h.latest) h.latest.name = newName;
+      // Alias chain: if oldName itself was an alias target, re-point everything
+      // that resolved to oldName so no stale report can re-create it.
+      renamedAliases.set(oldName, newName);
+      for (const [k, v] of renamedAliases) if (v === oldName) renamedAliases.set(k, newName);
+      // Keep source-IP association current.
+      const ip = h.latest && h.latest.ip;
+      if (ip) ipToName.set(ip, newName);
+      saveState(true);
+      return json(res, 200, { ok: true, oldName, newName });
+    });
+  }
+
   // Auto-generate the agent install command from the ACTUAL request host/port.
   // So whatever address the operator used to reach the console is exactly what
   // gets baked into the agent — no manual IP/port/token stitching.
   if (u.pathname === '/api/bootstrap') {
-    const name = (u.searchParams.get('name') || '').trim() || 'my-server';
+    const requestedName = (u.searchParams.get('name') || '').trim();
+    // A blank / placeholder NAME is intentional: omit NAME entirely from the
+    // install command so the agent reports no name and the hub keys it by its
+    // real source IP. Only an explicitly typed name is baked into the command.
+    const hasName = !!requestedName && !isPlaceholderName(requestedName);
+    const name = requestedName || 'my-server'; // for the JSON echo only
     const os = (u.searchParams.get('os') || 'linux').toLowerCase() === 'windows' ? 'windows' : 'linux';
     const hostHdr = req.headers['host'] || ('127.0.0.1:' + PORT);
     // Derive the hub base URL from the Host header the browser actually used.
@@ -380,12 +489,14 @@ function handleApi(req, res, u) {
     const proto = fwdProto ? fwdProto.split(',')[0] : 'http';
     const hubBase = proto + '://' + hostHdr;
     // Remember this reachable base so remote updates can be served by this hub
-    // (agents may not be able to reach GitHub).
-    if (hubBase && update.publicBase !== hubBase) { update.publicBase = hubBase; saveState(); }
+    // (agents may not be able to reach GitHub). Skip the console's token-only
+    // probe (name=__ui__): its Host is often 127.0.0.1, which would overwrite a
+    // good public base with a loopback address agents cannot reach.
+    if (hubBase && requestedName !== '__ui__' && update.publicBase !== hubBase) { update.publicBase = hubBase; saveState(); }
     // Download strategy: by default serve everything from THIS hub (/dl/) so
     // agents never need to reach GitHub. Pass ?source=github to use releases.
     const source = (u.searchParams.get('source') || 'hub').toLowerCase();
-    const ver = (update.version || 'v2.1.0');
+    const ver = (update.version || 'v2.2.0');
     const version = (u.searchParams.get('version') || ver).trim();
     const token = TOKEN || '';
     const tokenB64 = token ? Buffer.from(token, 'utf8').toString('base64') : '';
@@ -399,7 +510,7 @@ function handleApi(req, res, u) {
     if (os === 'windows') {
       const setEnv = [
         '$env:HUB=' + JSON.stringify(hubBase),
-        '$env:NAME=' + JSON.stringify(name),
+        hasName ? '$env:NAME=' + JSON.stringify(requestedName) : '',
         tokenB64 ? '$env:TOKEN_B64=' + JSON.stringify(tokenB64) : '',
         '$env:VERSION=' + JSON.stringify(dlVersion),
         '$env:REPO=' + JSON.stringify(repo),
@@ -408,7 +519,7 @@ function handleApi(req, res, u) {
     } else {
       const env = [
         'HUB=' + hubBase,
-        'NAME=' + name,
+        hasName ? 'NAME=' + requestedName : '',
         tokenB64 ? 'TOKEN_B64=' + tokenB64 : '',
         'VERSION=' + dlVersion,
         'REPO=' + repo,
@@ -416,8 +527,8 @@ function handleApi(req, res, u) {
       command = 'curl -fsSL ' + installUrl + ' | ' + env + ' bash';
     }
     return json(res, 200, {
-      command, hubBase, name, os, version, repo, source,
-      token, hasToken: !!token, installUrl,
+      command, hubBase, name: hasName ? requestedName : '', os, version, repo, source,
+      token, hasToken: !!token, installUrl, nameFromIp: !hasName,
     });
   }
 
@@ -479,8 +590,9 @@ function handleApi(req, res, u) {
       if (verKey(version) <= verKey(cur)) return json(res, 400, { error: '只能升级到更高版本 (当前 ' + cur + ')' });
       h.targetVersion = version;
       h.pending = null;
-      // best-effort: prefetch SHA256SUMS for this version from GitHub
-      if (!update.shaCache[version]) {
+      h.updateAttempts = 0;
+      // prefetch GitHub SHA256SUMS only when NOT self-hosting via /dl/
+      if (!update.publicBase && !update.shaCache[version]) {
         const sumsUrl = 'https://github.com/' + GITHUB_REPO + '/releases/download/' + version + '/SHA256SUMS';
         fetchText(sumsUrl, (text, err) => { if (!err && text) update.shaCache[version] = parseSums(text); });
       }
@@ -827,6 +939,8 @@ table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}th,td{t
 code{background:rgba(0,0,0,.06);padding:1px 6px;border-radius:5px;font-size:12px}:root[data-theme="dark"] code{background:rgba(255,255,255,.08)}
 .empty{color:var(--t3);padding:56px;text-align:center;font-size:14px}
 .iconbtn{background:var(--card);border:1px solid var(--line2);color:var(--t1);border-radius:999px;padding:6px 14px;cursor:pointer;font-size:12px}
+.copyip{padding:3px 10px;font-size:11px;opacity:.75}.copyip:hover{opacity:1;color:var(--accent)}
+.osico{font-size:15px;vertical-align:-1px;margin-right:2px}
 .nav .tab{padding:6px 15px;cursor:pointer;color:var(--t2);border-radius:999px;font-size:13px;font-weight:500;white-space:nowrap}
 .nav .tab.active{background:var(--card);color:var(--t1);font-weight:600;box-shadow:var(--shadow)}
 </style></head><body>
@@ -841,8 +955,8 @@ code{background:rgba(0,0,0,.06);padding:1px 6px;border-radius:5px;font-size:12px
  <div class="view active" id="v-hosts"><div class="wrap cards" id="wrap"></div></div>
  <div class="view" id="v-install">
   <div class="panel"><h3>一键接入新主机</h3>
-   <div class="hint">控制台已根据你当前访问的地址自动填好 HUB / TOKEN / VERSION / REPO。填节点名，复制命令到目标服务器执行即可自动互通。</div>
-   <div class="field" style="margin-top:14px"><label>节点名 NAME（每台唯一）</label><input type="text" id="i-name" placeholder="web-01"></div>
+   <div class="hint">控制台已根据你当前访问的地址自动填好 HUB / TOKEN / VERSION / REPO。<b>节点名留空即可</b>：agent 会用它的真实 IP 作为节点名自动接入（也可填固定名）。复制命令到目标服务器执行即可。</div>
+   <div class="field" style="margin-top:14px"><label>节点名 NAME（留空 = 用服务器真实 IP 自动命名）</label><input type="text" id="i-name" placeholder="留空自动用 IP，或填 web-01"></div>
    <div class="field"><label>目标系统</label><div class="row"><label class="tag"><input type="radio" name="i-os" value="linux" checked onchange="genInstall()"> Linux</label><label class="tag"><input type="radio" name="i-os" value="windows" onchange="genInstall()"> Windows</label></div></div>
    <div class="field"><label>生成的安装命令</label><textarea id="i-cmd" readonly class="cmdbox"></textarea></div>
    <div class="row"><button class="btn" id="btn-copy">复制命令</button><button class="btn ghost" id="btn-gen">重新生成</button></div>
@@ -864,12 +978,78 @@ code{background:rgba(0,0,0,.06);padding:1px 6px;border-radius:5px;font-size:12px
   </div>
  </div>
 </div>
+<div id="editModal" style="display:none;position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.35);align-items:center;justify-content:center">
+ <div style="background:var(--card);border-radius:18px;padding:22px 24px;width:min(440px,92vw);box-shadow:var(--shadow-h)">
+  <div style="font-size:17px;font-weight:650;margin-bottom:4px">编辑主机</div>
+  <div class="hint" style="margin-bottom:12px">改名后 agent 用旧名上报仍会归到同一台（按 IP/旧名关联）。</div>
+  <input type="hidden" id="ed-old">
+  <div class="field"><label>节点名</label><input type="text" id="ed-name" class="inp" style="width:100%"></div>
+  <div class="field"><label>当前版本（只读）</label><input type="text" id="ed-version" class="inp" style="width:100%" readonly></div>
+  <div class="field"><label>目标更新版本（留空 = 不改；只能升不能降）</label><input type="text" id="ed-target" class="inp" style="width:100%" placeholder="例如 v2.2.0"></div>
+  <div id="ed-msg" class="hint" style="color:var(--crit);min-height:18px"></div>
+  <div class="row" style="margin-top:14px;justify-content:flex-end">
+   <button class="btn ghost" onclick="closeEdit()">取消</button>
+   <button class="btn ghost" id="ed-delete" onclick="document.getElementById('ed-old').value&&deleteHost(encodeURIComponent(document.getElementById('ed-old').value))">删除主机</button>
+   <button class="btn" onclick="saveEdit()">保存</button>
+  </div>
+ </div>
+</div>
 <div class="toast" id="toast"></div>
 <script>
 const H=(v)=>String(v==null?'':v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function flagImg(h){const g=h.geo||{};const c=(g.code||'').toLowerCase();return /^[a-z]{2}$/.test(c)?'<img src="/dl/flags/'+c+'.png" alt="'+H(g.country||c)+'" class="flag">':'🌐';}
 function countryLabel(h){const g=h.geo||{};return flagImg(h)+' '+H(g.country||'');}
 function hostName(h){return H(h.ip||h.name);}
+// 系统图标：Linux 🐧 / Windows 🪟 / 其它 💻。放在 IP / 节点名旁。
+function osIcon(h){
+ const p=String((h&&h.platform)||'').toLowerCase();
+ if(p.indexOf('windows')>=0)return '<span class="osico" title="Windows">🪟</span>';
+ if(p.indexOf('linux')>=0)return '<span class="osico" title="Linux">🐧</span>';
+ return '<span class="osico" title="未知系统">💻</span>';
+}
+// 点击复制 IP：优先 navigator.clipboard，fallback 用隐藏 textarea + execCommand。
+async function copyIp(enc){
+ const ip=decodeURIComponent(enc);
+ try{
+  if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(ip)}
+  else{var ta=document.createElement('textarea');ta.value=ip;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta)}
+  toast('IP 已复制');
+ }catch(e){
+  try{var ta2=document.createElement('textarea');ta2.value=ip;ta2.style.position='fixed';ta2.style.opacity='0';document.body.appendChild(ta2);ta2.select();document.execCommand('copy');document.body.removeChild(ta2);toast('IP 已复制')}
+  catch(e2){toast('复制失败: '+e2.message)}
+ }
+}
+// 编辑模式：内联弹层，改节点名 / 指定更新版本 / 删除入口。
+function openEdit(enc){
+ const nm=decodeURIComponent(enc);
+ const h=(window._hostMap||{})[nm]||{};
+ document.getElementById('ed-old').value=nm;
+ document.getElementById('ed-name').value=nm;
+ document.getElementById('ed-version').value=h.version||'';
+ document.getElementById('ed-target').value=h.targetVersion||'';
+ document.getElementById('ed-msg').textContent='';
+ document.getElementById('editModal').style.display='flex';
+}
+function closeEdit(){document.getElementById('editModal').style.display='none'}
+async function saveEdit(){
+ const oldName=document.getElementById('ed-old').value.trim();
+ const newName=document.getElementById('ed-name').value.trim();
+ const target=document.getElementById('ed-target').value.trim();
+ const msg=document.getElementById('ed-msg');
+ try{
+  if(newName&&newName!==oldName){
+   const r=await fetch('/api/host/rename',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},cfgHeaders()),body:JSON.stringify({oldName:oldName,newName:newName})});
+   const j=await r.json();if(!j.ok){msg.textContent=j.error||'改名失败';return}
+  }
+  if(target){
+   const who=newName||oldName;
+   const r2=await fetch('/api/update/host',{method:'POST',headers:Object.assign({'Content-Type':'application/json'},cfgHeaders()),body:JSON.stringify({name:who,version:target})});
+   const j2=await r2.json();if(!j2.ok){msg.textContent=j2.error||'设置版本失败';return}
+  }
+  msg.style.color='var(--good)';msg.textContent='已保存';toast('已保存');
+  setTimeout(()=>{closeEdit();load()},600);
+ }catch(e){msg.style.color='var(--crit)';msg.textContent='失败: '+e.message}
+}
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2500)}
 function bar(v){const c=v>=85?'crit':v>=65?'warn':'';return '<div class="bar '+c+'"><i style="width:'+Math.max(0,Math.min(100,v||0))+'%"></i></div>'}
 function human(b){if(b==null)return '-';const u=['B','K','M','G','T'];let i=0;while(b>=1024&&i<u.length-1){b/=1024;i++}return b.toFixed(i?1:0)+u[i]}
@@ -885,16 +1065,17 @@ async function load(){
   document.getElementById('meta').textContent='主机 '+s.hosts.length+' · 目标版本 '+(s.update.version||'未设置')+' · '+new Date(s.now).toLocaleTimeString();
   const w=document.getElementById('wrap');
   if(!s.hosts.length){w.innerHTML='<div class="empty">等待探针上报… 服务器执行：<code>curl -fsSL 安装URL | bash</code></div>'}
-  else w.innerHTML=s.hosts.map(h=>{
+  else{window._hostMap={};s.hosts.forEach(h=>{window._hostMap[h.name]=h});w.innerHTML=s.hosts.map(h=>{
    const l=h.online?'<span class="light ok">在线</span>':'<span class="light bad">离线</span>';
    const vu=(s.update.version&&h.version&&h.version!==s.update.version)?'<span class="badge old">'+H(h.version)+'</span>':'<span class="badge ver">'+H(h.version||'?')+'</span>';
    const m=h.mem||{},d=h.disk||{},n=h.net||{};
-   return '<div class="node '+(h.online?'':'off')+'"><div class="top"><span class="nm">'+hostName(h)+'</span>'+l+vu+'<button class="iconbtn" style="margin-left:auto;padding:3px 12px" onclick="deleteHost(\\''+encodeURIComponent(h.name)+'\\')">删除</button><span class="sub">'+countryLabel(h)+' · '+H(h.arch||'')+' · '+H(h.cpus||'')+' 核 · 运行 '+Math.floor((h.uptime||0)/86400)+'天'+Math.floor((h.uptime||0)%86400/3600)+'时</span></div>'
+   const encName=encodeURIComponent(h.name), encIp=encodeURIComponent(h.ip||h.name);
+   return '<div class="node '+(h.online?'':'off')+'"><div class="top"><span class="nm">'+osIcon(h)+' '+hostName(h)+'</span><button class="iconbtn copyip" title="copy IP" onclick="copyIp(\\''+encIp+'\\')">⧉ IP</button>'+l+vu+'<button class="iconbtn" onclick="openEdit(\\''+encName+'\\')">编辑</button><button class="iconbtn" style="margin-left:auto;padding:3px 12px" onclick="deleteHost(\\''+encName+'\\')">删除</button><span class="sub">'+countryLabel(h)+' · '+H(h.arch||'')+' · '+H(h.cpus||'')+' 核 · 运行 '+Math.floor((h.uptime||0)/86400)+'天'+Math.floor((h.uptime||0)%86400/3600)+'时</span></div>'
     +'<div class="metrics"><div class="metric"><div class="k">CPU</div><div class="v">'+h.cpu+'%</div>'+bar(h.cpu)+'</div>'
     +'<div class="metric"><div class="k">内存</div><div class="v">'+m.percent+'% · '+human(m.used)+'/'+human(m.total)+'</div>'+bar(m.percent)+'</div>'
     +'<div class="metric"><div class="k">磁盘 '+H(d.path||'')+'</div><div class="v">'+d.percent+'% · '+human(d.used)+'/'+human(d.total)+'</div>'+bar(d.percent)+'</div>'
     +'<div class="metric"><div class="k">网络</div><div class="v">↓'+human(n.rx)+'/s ↑'+human(n.tx)+'/s</div></div></div>'+spark(h.history)+'</div>'
-  }).join('');
+  }).join('');}
   // Only rebuild the update table when its data actually changes; rebuilding
   // every 2s closes an open <select> dropdown. Skip entirely while a select is focused.
   const tableSig=JSON.stringify(s.hosts.map(h=>[h.name,h.version,h.targetVersion||'']))+'|'+releaseTags.join(',');
@@ -914,14 +1095,14 @@ async function deleteHost(name){
 }
 document.querySelectorAll('div.tab').forEach(t=>t.onclick=()=>{document.querySelectorAll('div.tab').forEach(x=>x.classList.toggle('active',x===t));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='v-'+t.dataset.v));if(t.dataset.v==='update'){loadReleases();loadCfg()}if(t.dataset.v==='install')genInstall()});
 async function genInstall(){
- const name=document.getElementById('i-name').value.trim()||'my-server';
+ const name=document.getElementById('i-name').value.trim();
   const osEl=document.querySelector('input[name="i-os"]:checked');
   const os=osEl?osEl.value:'linux';
  try{
   const r=await fetch('/api/bootstrap?name='+encodeURIComponent(name)+'&os='+os);
   const j=await r.json();
   document.getElementById('i-cmd').value=j.command||'';
-  document.getElementById('i-info').innerHTML='目标系统 <b>'+H(os)+'</b> · 控制端 <b>'+H(j.hubBase)+'</b> · 版本 <b>'+H(j.version)+'</b> · 令牌 <b>'+(j.hasToken?'已自动填入':'未启用')+'</b><br>命令里的 <code>HUB</code> 就是你访问本控制台的地址，无需再手改。';
+  document.getElementById('i-info').innerHTML='目标系统 <b>'+H(os)+'</b> · 控制端 <b>'+H(j.hubBase)+'</b> · 版本 <b>'+H(j.version)+'</b> · 令牌 <b>'+(j.hasToken?'已自动填入':'未启用')+'</b>'+(j.nameFromIp?'<br>节点名留空：agent 将用<b>真实 IP</b> 自动命名':'')+'<br>命令里的 <code>HUB</code> 就是你访问本控制台的地址，无需再手改。';
  }catch(e){document.getElementById('i-info').textContent='生成失败: '+e.message}
 }
 document.getElementById('btn-gen').onclick=genInstall;
@@ -1061,7 +1242,8 @@ const H=v=>String(v==null?'':v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>
 const flagImg=h=>{const g=h.geo||h||{};const c=(g.code||'').toLowerCase();return /^[a-z]{2}$/.test(c)?'<img src="/dl/flags/'+c+'.png" alt="'+H(g.country||c)+'" class="flag">':'🌐';};
 const countryLabel=g=>flagImg(g)+' '+H((g&&g.country)||'');
 const hostName=h=>H(h.ip||h.name);
-const geoFlag=h=>{const base=H(h.ip||h.name);return flagImg(h)+' '+base;};
+const geoFlag=h=>{const base=H(h.ip||h.name);return flagImg(h)+' '+osIcon(h)+' '+base;};
+function osIcon(h){const p=String((h&&h.platform)||'').toLowerCase();return p.indexOf('windows')>=0?'🪟':p.indexOf('linux')>=0?'🐧':'💻';}
 const human=b=>{if(b==null)return '-';const u=['B','K','M','G','T'];let i=0;while(b>=1024&&i<u.length-1){b/=1024;i++}return b.toFixed(i?1:0)+u[i]};
 const cls=v=>v>=85?'#ff4d5e':v>=65?'#ffb020':'#00e59a';
 function tickClock(){const d=new Date();document.getElementById('clock').textContent=d.toLocaleTimeString('zh-CN',{hour12:false});document.getElementById('date').textContent=d.toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',weekday:'long'})}
@@ -1147,7 +1329,7 @@ const server = http.createServer((req, res) => {
   // Self-hosted download source: serve installers + binaries so agents never
   // need to reach GitHub. Whitelist filenames to prevent path traversal.
   if (u.pathname.startsWith('/dl/')) {
-    // Optional version segment is ignored: /dl/v2.1.0/probe-linux-amd64
+    // Optional version segment is ignored: /dl/v2.2.0/probe-linux-amd64
     // resolves to the current dist file, enabling self-hosted remote updates.
     let name = u.pathname.slice(4).replace(/^\//, '');
     const vm = name.match(/^v?[\d.]+\/(.+)$/);
