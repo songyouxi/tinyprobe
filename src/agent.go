@@ -1,7 +1,7 @@
 // tinyprobe agent — standard library only, statically compiled, self-updating.
 // Cross-platform: Linux (/proc) + Windows (Win32 via syscall.NewLazyDLL).
-// Build Linux:   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=v2.1.0" -o probe-linux-amd64 agent.go
-// Build Windows: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=v2.1.0" -o probe-windows-amd64.exe agent.go
+// Build Linux:   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=v2.2.0" -o probe-linux-amd64 agent.go
+// Build Windows: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=v2.2.0" -o probe-windows-amd64.exe agent.go
 package main
 
 import (
@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-// Version is injected at build time via -ldflags "-X main.Version=v2.1.0".
+// Version is injected at build time via -ldflags "-X main.Version=v2.2.0".
 var Version = "dev"
 
 // ServiceName (Linux systemd unit / Windows scheduled task name) for self-update restart.
@@ -315,9 +315,10 @@ func main() {
 	}
 
 	host, _ := os.Hostname()
-	if *name == "" {
-		*name = host
-	}
+	// Leave *name empty when no NAME was configured. The hub keys an empty /
+	// placeholder name by the agent's real source IP, so the operator does not
+	// have to type a node name. The real hostname is still reported in `Host`.
+	// (Existing agents with a fixed NAME are unaffected.)
 
 	prevCPU := readCPU()
 	prevNet := readNet()
@@ -326,7 +327,11 @@ func main() {
 
 	client := &http.Client{Timeout: 8 * time.Second}
 
-	fmt.Printf("tinyprobe(go) v%s %s/%s -> %s as %q every %ds\n", Version, runtime.GOOS, runtime.GOARCH, *hub, *name, *interval)
+	displayName := *name
+	if displayName == "" {
+		displayName = "(auto:IP)"
+	}
+	fmt.Printf("tinyprobe(go) v%s %s/%s -> %s as %q every %ds\n", Version, runtime.GOOS, runtime.GOARCH, *hub, displayName, *interval)
 	for {
 		now := time.Now()
 		dt := now.Sub(lastAt).Seconds()
@@ -383,7 +388,7 @@ func main() {
 			}
 		}
 		fmt.Printf("[%s] %s v%s CPU %.1f%% MEM %.1f%% DISK %s -> %s\n",
-			now.Format("15:04:05"), *name, Version, p.CPU, p.Mem.Percent, diskPct, status)
+			now.Format("15:04:05"), displayName, Version, p.CPU, p.Mem.Percent, diskPct, status)
 		time.Sleep(time.Duration(*interval) * time.Second)
 	}
 }
