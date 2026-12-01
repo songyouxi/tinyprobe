@@ -150,6 +150,7 @@ func platformUptime() int64 {
 func platformLoad() []float64 { return []float64{0, 0, 0} } // Windows has no load average
 
 func defaultDiskPath() string { return `C:\` }
+func readDistro() string      { return "" } // no /etc/os-release on Windows
 
 func syscallExec(exe string) error { return nil } // handled by swap .bat on Windows
 func execCommand(name string, args ...string) *exec.Cmd { return exec.Command(name, args...) }
